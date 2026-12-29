@@ -176,17 +176,20 @@ try {
   await page.keyboard.press("Escape");
 
   // Correct only the sleep sensors in the bed's Home Assistant options.
-  await page.goto(
-    new URL("/config/integrations/integration/orion_sleep_local", url).href,
-  );
-  await page.getByRole("button", { name: "Configure", exact: true }).click();
-  const swap = page.getByRole("checkbox", { name: "Swap sleep sensors" });
-  await expect(swap).not.toBeChecked();
-  await swap.press("Space");
-  await expect(swap).toBeChecked();
-  await page.getByRole("button", { name: "Submit", exact: true }).click();
-  await expect(swap).toBeHidden();
-  await page.goto(url.href);
+  const setSensorSwap = async (enabled) => {
+    await page.goto(
+      new URL("/config/integrations/integration/orion_sleep_local", url).href,
+    );
+    await page.getByRole("button", { name: "Configure", exact: true }).click();
+    const swap = page.getByRole("checkbox", { name: "Swap sleep sensors" });
+    await expect(swap).toBeChecked({ checked: !enabled });
+    await swap.press("Space");
+    await expect(swap).toBeChecked({ checked: enabled });
+    await page.getByRole("button", { name: "Submit", exact: true }).click();
+    await expect(swap).toBeHidden();
+    await page.goto(url.href);
+  };
+  await setSensorSwap(true);
   await expect(rightPillow).toHaveAccessibleName("Left side occupied");
   await expect(leftPillow).toHaveAccessibleName("Right side empty");
   await expect(target).toHaveText("22.5°C");
@@ -201,7 +204,24 @@ try {
   await page.getByText("Edit dashboard", { exact: true }).first().click();
   await button("Edit").click();
   await expect(vitals).toBeVisible();
-  await button("Cancel").click();
+  // The integration now reports HA Right occupied. A card can keep that
+  // reading on screen right without touching the bed's options or commands.
+  const matchPillows = page
+    .getByRole("paragraph")
+    .filter({ hasText: "Match pillows to Home Assistant sides" });
+  const preview = page.locator("orion-sleep-card").nth(1);
+  await expect(
+    preview.getByRole("img", { name: "Left side occupied" }),
+  ).toBeVisible();
+  await matchPillows.click();
+  await expect(
+    preview.getByRole("img", { name: "Right side occupied" }),
+  ).toBeVisible();
+  await button("Save").click();
+  await expect(vitals).toBeHidden();
+  await expect(leftPillow).toHaveAccessibleName("Right side occupied");
+  await expect(rightPillow).toHaveAccessibleName("Left side empty");
+  await expect(target).toHaveText("22.5°C");
 
   await button("Add card").click();
   await page.getByRole("tab", { name: "By card", exact: true }).click();
@@ -210,6 +230,20 @@ try {
     .locator('.overlay:has(+ .card-header:text-is("Orion Sleep"))')
     .click();
   await expect(vitals).toBeVisible();
+  // Reload the saved dashboard without adding the second preview card.
+  await page.goto(url.href);
+  await expect(leftPillow).toHaveAccessibleName("Right side occupied");
+  await control("Bed details").click();
+  await expect(control("Right heart rate, 68 bpm")).toBeVisible();
+  await expect(target).toHaveText("22.5°C");
+
+  // With HA Left occupied, the left pillow and details must follow it.
+  await setSensorSwap(false);
+  await expect(rightPillow).toHaveAccessibleName("Left side occupied");
+  await expect(leftPillow).toHaveAccessibleName("Right side empty");
+  await control("Bed details").click();
+  await expect(control("Left heart rate, 68 bpm")).toBeVisible();
+  await expect(control("Right power, target 22.5°C")).toBeVisible();
 } finally {
   await browser.close();
 }

@@ -49,6 +49,9 @@ test("registers once, offers a native visual form and selects this integration o
       stub: Card.getStubConfig(hass),
       selector: form.schema[0].selector,
       toggle: form.computeLabel({ name: "show_vitals" }),
+      pillowSetting: form.schema
+        .filter((field) => field.name === "match_sleep_entities")
+        .map((field) => [form.computeLabel(field), field.default]),
       names: form.schema
         .find((field) => field.type === "grid")
         .schema.map((field) => [field.name, form.computeLabel(field)]),
@@ -63,6 +66,7 @@ test("registers once, offers a native visual form and selects this integration o
     stub: { device_id: "demo" },
     selector: { device: { filter: { integration: "orion_sleep_local" } } },
     toggle: "Show heart and breathing rates",
+    pillowSetting: [["Match pillows to Home Assistant sides", false]],
     names: [
       ["right_name", "Left side"],
       ["left_name", "Right side"],
@@ -168,6 +172,83 @@ test("shows independent occupancy directly on the pillows without opening detail
     "aria-expanded",
     "false",
   );
+  expect(await published(page)).toEqual([]);
+});
+
+test("can match HA sleep entities to screen sides without moving climate controls or curves", async ({
+  page,
+}) => {
+  await page.evaluate(() => {
+    update("right_occupancy", "off");
+    card.setConfig({ device_id: "demo", match_sleep_entities: true });
+  });
+  const pillows = page.locator("svg.bed [data-pillow]");
+  const columns = page.locator(".zones section");
+  await expect(pillows.first()).toHaveAccessibleName("Left side occupied");
+  await expect(pillows.last()).toHaveAccessibleName("Right side empty");
+  await action(page, "Bed details").click();
+  await expect(columns.first().locator(".occupancy")).toHaveText("In bed");
+  await expect(columns.last().locator(".occupancy")).toHaveText("Empty");
+  for (const [button, id] of [
+    ["Left heart rate, 58 bpm", "sensor.demo_left_heart"],
+    [
+      "Left breathing rate, 14 breaths per minute",
+      "sensor.demo_left_breathing",
+    ],
+    ["Left climate controls", "climate.demo_right"],
+  ]) {
+    await action(page, button).click();
+    await expect(page.getByRole("dialog")).toContainText(id);
+    await page.getByText("Done", { exact: true }).click();
+  }
+  await page.evaluate(() => {
+    update("left_occupancy", "off");
+    update("right_occupancy", "on");
+  });
+  await expect(pillows.first()).toHaveAccessibleName("Left side empty");
+  await expect(pillows.last()).toHaveAccessibleName("Right side occupied");
+  await expect(action(page, "Right heart rate, 64 bpm")).toBeVisible();
+  await expect(action(page, "Left heart rate, unavailable")).toBeDisabled();
+  await expect(action(page, "Left power, target 78°F")).toBeVisible();
+  await openCurve(page, "Left");
+  await expect(degree(page, "Bedtime")).toHaveValue("78");
+  await action(page, "Close curve editor").click();
+  expect(await published(page)).toEqual([]);
+  await action(page, "Left power, target 78°F").click();
+  expect((await published(page))[0].data.entity_id).toBe("climate.demo_right");
+});
+
+test("keeps sleep alignment local to a card through overlap and registry updates", async ({
+  page,
+}) => {
+  await page.locator("#scenario").selectOption("echo");
+  await page.evaluate(() => {
+    card.setConfig({ ...card.config, match_sleep_entities: true });
+    card.hass = hass = { ...hass, entities: { ...entities } };
+  });
+  await expectPillow(page, "right", "occupied");
+  await expect(pillow(page, "left")).toHaveAccessibleName(
+    "Right side possible signal overlap",
+  );
+  await action(page, "Bed details").click();
+  await expect(zone(page).locator(".occupancy")).toHaveText("Signal overlap");
+  await expect(action(page, "Sam heart rate, 58 bpm")).toBeVisible();
+  await page.evaluate(() => {
+    const entries = { ...entities };
+    delete entries[ids.left_occupancy];
+    card.hass = hass = { ...hass, entities: entries };
+  });
+  await expectPillow(page, "right", "unknown");
+  await expect(action(page, "Sam heart rate, unavailable")).toBeDisabled();
+  await page.evaluate(() => {
+    card.hass = hass = { ...hass, entities };
+    card.setConfig({ ...card.config, match_sleep_entities: false });
+  });
+  await expectPillow(page, "left", "occupied");
+  await expect(pillow(page, "right")).toHaveAccessibleName(
+    "Left side possible signal overlap",
+  );
+  await expect(action(page, "Alex heart rate, 58 bpm")).toBeVisible();
   expect(await published(page)).toEqual([]);
 });
 

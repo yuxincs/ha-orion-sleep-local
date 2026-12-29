@@ -1323,6 +1323,7 @@
         title: "Title",
         left_name: SIDE_LABELS.left + " side",
         right_name: SIDE_LABELS.right + " side",
+        match_sleep_entities: "Match pillows to Home Assistant sides",
         show_vitals: "Show heart and breathing rates",
       };
       return {
@@ -1339,6 +1340,11 @@
               name: side + "_name",
               selector: { text: {} },
             })),
+          },
+          {
+            name: "match_sleep_entities",
+            default: false,
+            selector: { boolean: {} },
           },
           { name: "show_vitals", default: true, selector: { boolean: {} } },
         ],
@@ -1400,8 +1406,10 @@
         if (config[key] != null && typeof config[key] !== "string")
           throw new Error(`${key} must be text`);
       }
-      if (config.show_vitals != null && typeof config.show_vitals !== "boolean")
-        throw new Error("show_vitals must be true or false");
+      for (const key of ["show_vitals", "match_sleep_entities"]) {
+        if (config[key] != null && typeof config[key] !== "boolean")
+          throw new Error(`${key} must be true or false`);
+      }
       this.cancelDrafts();
       this.config = config;
       this.selectDevice();
@@ -1439,6 +1447,15 @@
         this.config.device_id?.trim() ||
         (devices.size === 1 ? devices.keys().next().value : undefined);
       const ids = devices.get(id);
+      // The left column controls Orion Right. Optionally give it HA Left's
+      // sleep readings. This fresh, card-local map also drives history links.
+      if (ids && this.config.match_sleep_entities) {
+        for (const metric of ["occupancy", "heart", "breathing"]) {
+          const left = "left_" + metric;
+          const right = "right_" + metric;
+          [ids[left], ids[right]] = [ids[right], ids[left]];
+        }
+      }
       if (
         this.device !== id ||
         SIDES.some((side) => this.ids[side] !== ids?.[side])

@@ -73,12 +73,14 @@ The integration requires a clock change after startup and three seconds of susta
 
 Orion uses the sleeper’s left and right when lying on their back. The [community side guide](https://github.com/tdickman/orion-sleep-local-mqtt-home-assistant#entities-per-bed) describes the same convention. Home Assistant keeps those keys. The [dashboard](../README.md#3-add-the-dashboard-card) draws the bed from the foot facing the pillows.
 
-| Dashboard | Hub zone and HA side | Temperature | Default sleep sensor | With **Swap sleep sensors** | Saved name |
+| Default card position | Hub zone and HA side | Temperature | Default sleep sensor | With **Swap sleep sensors** | Saved name |
 | --- | --- | --- | --- | --- | --- |
 | Left | `right` | `temps.ib_right` | `sensor2` | `sensor1` | `right_name` |
 | Right | `left` | `temps.ib_left` | `sensor1` | `sensor2` | `left_name` |
 
-If one sensor reports occupied while the other reports empty, compare the occupied pillow to the physical bed. Enable **Swap sleep sensors** in that bed's integration options if the sides are reversed. The integration applies the swap after freshness and overlap checks. Occupancy, heart rate, breathing rate, availability and the overlap flag move together. Entity IDs stay the same and recorded history stays with its original entity.
+**Swap sleep sensors** in the integration changes which sensor feeds each Home Assistant entity. The integration applies the swap after freshness and overlap checks. Occupancy, heart rate, breathing rate, availability and the overlap flag move together. Entity IDs stay the same and recorded history stays with its original entity.
+
+If the entities already read correctly, leave that setting alone. **Match pillows to Home Assistant sides** (`match_sleep_entities: true`) in the card editor places HA Left sleep readings on screen left and HA Right on screen right. This affects only that card's pillows, sleep readings and history links. Climate, curve and name assignments always follow the table above.
 
 #### One sleeper, two signals
 
