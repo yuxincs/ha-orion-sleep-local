@@ -618,6 +618,26 @@ test("switches sides explicitly, opens native details, toggles quiet and turns b
   ]);
 });
 
+test("can clear an enabled side while the shared hub is off", async ({
+  page,
+}) => {
+  await page.locator("#scenario").selectOption("empty");
+  await action(page, "Bed details").click();
+  const clear = action(page, "Turn off both sides");
+  await expect(clear).toBeDisabled();
+  await page.evaluate(() => update("left", "off", { control_enabled: true }));
+  await expect(clear).toBeEnabled();
+  await clear.click();
+  await expect(clear).toBeDisabled();
+  expect(await published(page)).toEqual([
+    {
+      domain: "button",
+      service: "press",
+      data: { entity_id: "button.demo_turn_off_both" },
+    },
+  ]);
+});
+
 test("suppresses stale readings, reports faults and permits stopping", async ({
   page,
 }) => {
@@ -1062,7 +1082,7 @@ test("does not lose drafts on telemetry, side changes or accidental dismissal", 
   expect(await published(page)).toEqual([]);
 });
 
-test("holds manual adjustments, skips, and resumes only a running side", async ({
+test("resumes a running side immediately and re-arms an off side for bedtime", async ({
   page,
 }) => {
   await action(page, "Raise Alex temperature").click();
@@ -1083,13 +1103,188 @@ test("holds manual adjustments, skips, and resumes only a running side", async (
   await expect(zone(page).locator(".target")).toHaveText("68°F");
   await zone(page).locator(".target").click();
   await openCurve(page);
-  await expect(action(page, "Resume")).toBeDisabled();
+  await expect(action(page, "Resume")).toHaveAccessibleDescription(
+    "Starts at next bedtime",
+  );
+  await action(page, "Resume").click();
+  await expect(follow(page)).toHaveAccessibleDescription(
+    "Starts at 10:30 PM · 68°F",
+  );
+  await expect(zone(page).locator(".target")).toHaveAttribute(
+    "aria-pressed",
+    "false",
+  );
   expect((await published(page)).map((c) => c.service)).toEqual([
     "set_temperature",
     "resume_curve",
     "hold_curve",
     "skip_tonight",
     "turn_off",
+    "resume_curve",
+  ]);
+});
+
+test("arms a powered-off side without starting it mid-night", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 760 });
+  await page.locator("#scenario").selectOption("empty");
+  const left = action(page, "Alex temperature curve");
+  const power = zone(page).locator(".target");
+  await expect(left).toHaveText("Starts at 10:30 PM");
+  await openCurve(page);
+  await expect(follow(page)).toBeChecked();
+  await expect(action(page, "Hold")).toBeHidden();
+  await follow(page).click();
+  await expect(follow(page)).toHaveAccessibleDescription(
+    "Turns this side on at bedtime",
+  );
+  await action(page, "Raise Bedtime temperature").click();
+  await action(page, "Save curve").click();
+  await follow(page).click();
+  await expect(follow(page)).toHaveAccessibleDescription(
+    "Starts at 10:30 PM · 69°F",
+  );
+  await expect(editor(page).locator(".point[aria-current=time]")).toHaveCount(
+    0,
+  );
+  await action(page, "Close curve editor").click();
+  await expect(power).toHaveAttribute("aria-pressed", "false");
+  await expect(power).toHaveText("68°F");
+  await action(page, "Next change").click();
+  await expect(page.locator("#demo-time")).toHaveAttribute(
+    "datetime",
+    "2026-01-02T22:30:00.000Z",
+  );
+  await expect(power).toHaveAttribute("aria-pressed", "true");
+  await expect(power).toHaveText("69°F");
+  await expect(zone(page, "right").locator(".target")).toHaveAttribute(
+    "aria-pressed",
+    "false",
+  );
+  await expect(left).toHaveText("66° at 1 AM");
+  expect((await published(page)).map((c) => c.service)).toEqual([
+    "turn_off",
+    "save_curve",
+    "turn_on",
+  ]);
+});
+
+test("skips an upcoming start without powering either side", async ({
+  page,
+}) => {
+  await page.locator("#scenario").selectOption("empty");
+  await openCurve(page);
+  await timeInput(page, "Bedtime").fill("23:10");
+  await action(page, "Save curve").click();
+  await action(page, "Skip tonight").click();
+  await expect(editor(page)).toContainText("Skipped tonight");
+  await action(page, "Close curve editor").click();
+  await action(page, "Next change").click();
+  await expect(page.locator("#demo-time")).toHaveAttribute(
+    "datetime",
+    "2026-01-02T22:45:00.000Z",
+  );
+  await expect(zone(page).locator(".target")).toHaveAttribute(
+    "aria-pressed",
+    "false",
+  );
+  await expect(zone(page, "right").locator(".target")).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await action(page, "Next change").click();
+  await expect(page.locator("#demo-time")).toHaveAttribute(
+    "datetime",
+    "2026-01-02T23:10:00.000Z",
+  );
+  await expect(zone(page).locator(".target")).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+});
+
+test("starts both due sides together and respects a manual night shutdown", async ({
+  page,
+}) => {
+  await page.locator("#scenario").selectOption("empty");
+  await openCurve(page, "Sam");
+  await timeInput(page, "Bedtime").fill("22:30");
+  await action(page, "Save curve").click();
+  await action(page, "Close curve editor").click();
+  await action(page, "Next change").click();
+  await expect(page.locator(".target[aria-pressed=true]")).toHaveCount(2);
+  await action(page, "Alex power, target 68°F").click();
+  await expect(action(page, "Alex temperature curve")).toHaveText(
+    "Skipped tonight",
+  );
+  await action(page, "Next change").click();
+  await expect(page.locator("#demo-time")).toHaveText("1:30 AM");
+  await expect(zone(page).locator(".target")).toHaveAttribute(
+    "aria-pressed",
+    "false",
+  );
+  await expect(zone(page, "right").locator(".target")).toHaveText("74°F");
+});
+
+test("shows a pending start until the hub confirms power", async ({ page }) => {
+  await page.locator("#scenario").selectOption("single");
+  await page.evaluate(() => {
+    update("system", "PENDING_ON");
+    update("right_curve_phase", "none", {
+      status: "starting",
+      next_at: null,
+      next_temperature: null,
+    });
+  });
+  await expect(action(page, "Sam temperature curve")).toHaveText("Starting…");
+  await openCurve(page, "Sam");
+  await expect(editor(page)).toContainText("Starting…");
+  expect(await published(page)).toEqual([]);
+});
+
+test("keeps legacy off-side behavior when the hub cannot schedule starts", async ({
+  page,
+}) => {
+  await page.locator("#scenario").selectOption("single");
+  await page.evaluate(() =>
+    update("right_curve_phase", "none", {
+      starts_at_bedtime: undefined,
+      status: "waiting",
+      next_at: null,
+      next_temperature: null,
+    }),
+  );
+  await openCurve(page, "Sam");
+  await expect(editor(page)).toContainText("Waiting for power");
+  await page.evaluate(() =>
+    update("right_curve_phase", "none", { status: "skipped" }),
+  );
+  await expect(action(page, "Resume")).toBeDisabled();
+  expect(await published(page)).toEqual([]);
+});
+
+test("re-arms a paused side only after the hub is safe and keeps power off", async ({
+  page,
+}) => {
+  await page.locator("#scenario").selectOption("single");
+  await page.evaluate(() => {
+    update("right_curve_phase", "none", { status: "paused", next_at: null });
+    update("check_water", "on");
+  });
+  await openCurve(page, "Sam");
+  await expect(action(page, "Resume")).toBeDisabled();
+  await page.evaluate(() => update("check_water", "off"));
+  await action(page, "Resume").click();
+  await expect(follow(page)).toHaveAccessibleDescription(
+    "Starts at 10:45 PM · 78°F",
+  );
+  await expect(zone(page, "right").locator(".target")).toHaveAttribute(
+    "aria-pressed",
+    "false",
+  );
+  expect((await published(page)).map((c) => c.service)).toEqual([
+    "resume_curve",
   ]);
 });
 

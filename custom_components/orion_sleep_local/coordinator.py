@@ -2,7 +2,7 @@
 
 import asyncio
 import logging
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Collection
 from contextlib import asynccontextmanager
 
 from homeassistant.config_entries import ConfigEntry
@@ -39,6 +39,7 @@ class OrionCoordinator(DataUpdateCoordinator[Status | None]):
         self._sleep = SleepSensors()
         self.readings = self._sleep.readings
         self._deadline = 0.0
+        self._last_uptime: int | None = None
         self._timer: asyncio.TimerHandle | None = None
         self._lock = asyncio.Lock()
         self._generation = 0
@@ -55,16 +56,16 @@ class OrionCoordinator(DataUpdateCoordinator[Status | None]):
             return
         now = self.hass.loop.time()
         previous = self.data
-        if previous and (
-            now >= self._deadline
-            or (
-                status.uptime_ms is not None
-                and previous.uptime_ms is not None
-                and status.uptime_ms < previous.uptime_ms
-            )
-        ):
-            # A reboot invalidates pending commands, even on a healthy broker.
-            self.offline()
+        # Remember the clock across gaps so a reboot also disarms future starts.
+        restarted = (
+            status.uptime_ms is not None
+            and self._last_uptime is not None
+            and status.uptime_ms < self._last_uptime
+        )
+        if status.uptime_ms is not None:
+            self._last_uptime = status.uptime_ms
+        if restarted or (previous and now >= self._deadline):
+            self.offline(restarted=restarted)
         self._deadline = now + STATUS_TIMEOUT
         self._sleep.update(status, now)
         self._schedule_timer()
@@ -116,13 +117,13 @@ class OrionCoordinator(DataUpdateCoordinator[Status | None]):
         self._schedule_timer()
 
     @callback
-    def offline(self) -> None:
+    def offline(self, *, restarted: bool = False) -> None:
         """Invalidate both queued and in-flight commands across disconnects."""
         if self._timer:
             self._timer.cancel()
             self._timer = None
         self._generation += 1
-        self.curves.interrupt()
+        self.curves.interrupt(preserve_bedtimes=not restarted)
         if self._pending and not self._pending[1].done():
             self._pending[1].set_result(False)
         self._sleep = SleepSensors()
@@ -147,14 +148,14 @@ class OrionCoordinator(DataUpdateCoordinator[Status | None]):
                 )
             yield self._live()
 
-    async def _send(self, command: str, check: Confirmation) -> Status:
+    async def _send(self, command: str, check: Confirmation, *, qos: int = 1) -> Status:
         """Install the waiter before publishing. A report may beat the MQTT ack."""
         self._live()
         generation = self._generation
         future = self.hass.loop.create_future()
         self._pending = (check, future)
         try:
-            await self.broker.publish(command)
+            await self.broker.publish(command, qos=qos)
             async with asyncio.timeout(COMMAND_TIMEOUT):
                 if not await future or generation != self._generation:
                     raise HomeAssistantError(
@@ -174,14 +175,37 @@ class OrionCoordinator(DataUpdateCoordinator[Status | None]):
             self._pending = None
 
     @staticmethod
-    def _can_start(status: Status) -> None:
+    def _can_start(
+        status: Status, sides: Collection[str], *, scheduled: bool = False
+    ) -> None:
         if status.fault or status.safety_ok is False:
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="hub_fault"
             )
-        if status.system not in ("SYSTEM_OFF", "SYSTEM_ON", "PENDING_ON"):
+        if (
+            status.system not in ("SYSTEM_OFF", "SYSTEM_ON", "PENDING_ON")
+            or any(status.zones[side].enabled is None for side in sides)
+            or (
+                scheduled
+                and (
+                    status.fault is not False
+                    or status.safety_ok is not True
+                    or status.check_water is not False
+                )
+            )
+        ):
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="hub_not_ready"
+            )
+        # A canceled SET can leave a zone enabled while shared power is off.
+        # Never let another side's later start inadvertently power that zone.
+        if status.system == "SYSTEM_OFF" and any(
+            status.zones[side].enabled is not False
+            for side in SIDES
+            if side not in sides
+        ):
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="other_side_enabled"
             )
 
     async def set_targets(self, targets: dict[str, float | None]) -> None:
@@ -202,11 +226,7 @@ class OrionCoordinator(DataUpdateCoordinator[Status | None]):
         for side in targets:
             self.curves.manual(side)
         async with self._transaction() as current:
-            self._can_start(current)
-            if any(current.zones[key].enabled is None for key in targets):
-                raise HomeAssistantError(
-                    translation_domain=DOMAIN, translation_key="hub_not_ready"
-                )
+            self._can_start(current, targets)
             values = {}
             for side in SIDES:
                 if side not in targets:
@@ -225,29 +245,65 @@ class OrionCoordinator(DataUpdateCoordinator[Status | None]):
                         translation_domain=DOMAIN, translation_key="invalid_target"
                     ) from err
 
-            def matches(status: Status) -> bool:
-                return all(
-                    (zone := status.zones[key]).enabled is True
-                    and zone.target is not None
-                    and abs(zone.target - float(text)) <= 0.005001
-                    for key, text in values.items()
-                )
+            await self._enable_targets(current, values)
 
-            zone_name = "BOTH" if len(values) == 2 else next(iter(values)).upper()
-            updated = await self._send(
-                f"SET {zone_name} {' '.join(values.values())}", matches
+    async def _enable_targets(
+        self,
+        current: Status,
+        values: dict[str, str],
+        *,
+        valid: Callable[[], bool] | None = None,
+    ) -> None:
+        """Set and confirm all requested zones before starting the shared hub."""
+
+        def matches(status: Status) -> bool:
+            return all(
+                (zone := status.zones[key]).enabled is True
+                and zone.target is not None
+                and abs(zone.target - float(text)) <= 0.005001
+                for key, text in values.items()
             )
-            self._can_start(updated)
-            if updated.system == "SYSTEM_OFF":
-                await self._send(
-                    "SYSTEM ON",
-                    lambda s: s.system in ("SYSTEM_ON", "PENDING_ON") and matches(s),
+
+        # A scheduled start must not sit in an MQTT client's QoS 1 retry queue.
+        # Both modes still require a new status confirming every command.
+        qos = 0 if valid is not None else 1
+        zone_name = "BOTH" if len(values) == 2 else next(iter(values)).upper()
+        updated = await self._send(
+            f"SET {zone_name} {' '.join(values.values())}", matches, qos=qos
+        )
+        self._can_start(updated, values, scheduled=valid is not None)
+        if updated.system == "SYSTEM_OFF":
+            # The hub can turn off or the user can cancel while SET is in flight.
+            if current.system != "SYSTEM_OFF" or (valid is not None and not valid()):
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN, translation_key="state_changed"
                 )
+            await self._send(
+                "SYSTEM ON",
+                lambda s: s.system in ("SYSTEM_ON", "PENDING_ON") and matches(s),
+                qos=qos,
+            )
+
+    async def start_curve_sides(
+        self, targets: dict[str, float], valid: Callable[[], bool]
+    ) -> None:
+        """A bedtime can enable the selected sides, never an unrelated idle zone."""
+        async with self._transaction() as current:
+            if not valid():
+                return
+
+            self._can_start(current, targets, scheduled=True)
+            values = {
+                side: format_temperature(targets[side])
+                for side in SIDES
+                if side in targets
+            }
+            await self._enable_targets(current, values, valid=valid)
 
     async def set_curve_target(
         self, side: str, target: float, valid: Confirmation
     ) -> None:
-        """Write only to a still-running side. A scheduled change can never send SYSTEM ON."""
+        """After bedtime, adjustments only apply to a still-running side."""
         async with self._transaction() as status:
             if not valid(status):
                 return
@@ -263,7 +319,7 @@ class OrionCoordinator(DataUpdateCoordinator[Status | None]):
                 )
 
             if not matches(status):
-                await self._send(f"SET {side.upper()} {value}", matches)
+                await self._send(f"SET {side.upper()} {value}", matches, qos=0)
 
     async def clear(self, side: str | None = None) -> None:
         """Clearing one side never sends a command to the opposite side."""

@@ -128,10 +128,16 @@ try {
   await control("Curve options").click();
   await control("Copy from Left").click();
   await control("Save curve").click();
-  await expect(follow).toBeVisible();
+  await expect(follow).toHaveAccessibleDescription(
+    "Turns this side on at bedtime",
+  );
   await follow.click();
   await expect(follow).toHaveAttribute("aria-checked", "true");
-  await expect(editor.getByText("Waiting for power")).toBeVisible();
+  await expect(editor.locator(".when")).toHaveText(/^Starts at .+ · 22\.5°C$/);
+  await expect(card.locator("[data-side=right] .target")).toHaveAttribute(
+    "aria-pressed",
+    "false",
+  );
   await follow.click();
   await expect(follow).toHaveAttribute("aria-checked", "false");
   await control("Close curve editor").click();

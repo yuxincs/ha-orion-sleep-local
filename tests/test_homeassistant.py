@@ -239,6 +239,7 @@ async def test_live_entities_and_diagnostics(hass, hub, freezer):
 
 async def test_climate_and_both_sides(hass, hub, mqtt_mock):
     hub.raw["system_state"] = "SYSTEM_OFF"
+    hub.raw["tec"]["left"]["control_enabled"] = False
     hub.push()
     await hass.async_block_till_done()
     await hub.call("climate", "right", "set_temperature", temperature=25.125)
@@ -387,7 +388,8 @@ async def test_intervening_change_prevents_start(hass, hub):
     await hass.async_block_till_done()
     bed = hub.entry.runtime_data
 
-    async def publish(command):
+    async def publish(command, *, qos):
+        assert qos == 1
         hub.commands.append(command)
         hub.raw["tec"]["left"]["setpoint"] = 21
         hub.push()

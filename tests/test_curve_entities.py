@@ -193,17 +193,22 @@ async def test_follow_curve(hass, hub):
     assert hub.commands == ["SET LEFT 20", "SET LEFT 20.5"]
 
 
-async def test_follow_waits_for_power_without_waking_the_side(hass, hub):
-    """Only a running side can receive a target."""
+async def test_follow_arms_next_bedtime_without_waking_the_side(hass, hub):
+    """Resume while off re-arms the next bedtime without starting early."""
     hub.push()
     await hass.async_block_till_done()
     right = profile(unit="°F", targets=(68, 69, 70, 72))
     await _action(hub, "save_curve", "right", **right)
+    assert _phase(hub, "right").attributes["starts_at_bedtime"]
     await hub.call("switch", "right_follow_curve", "turn_on")
-    assert _phase(hub, "right").attributes["status"] == "waiting"
-    with pytest.raises(ServiceValidationError) as err:
-        await _action(hub, "resume_curve", "right")
-    assert err.value.translation_key == "curve_side_off"
+    await _action(hub, "skip_tonight", "right")
+    await _action(hub, "resume_curve", "right")
+    attrs = _phase(hub, "right").attributes
+    assert attrs["status"] == "scheduled"
+    assert attrs["next_temperature"] == 20
+    due = datetime(2026, 1, 13, 22, tzinfo=dt_util.get_default_time_zone())
+    assert attrs["next_at"] == dt_util.as_utc(due).isoformat()
+    assert hub.state("sensor", "right_curve_next").state == attrs["next_at"]
     hub.raw["tec"]["right"]["control_enabled"] = True
     hub.push()
     await hass.async_block_till_done()

@@ -25,7 +25,7 @@ async def async_setup_entry(
 
 
 class FollowCurve(OrionEntity, SwitchEntity):
-    """Enable or disable one side's saved curve without switching the pad on."""
+    """Follow one side's saved curve, including automatic starts at bedtime."""
 
     _attr_device_class = SwitchDeviceClass.SWITCH
 

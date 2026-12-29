@@ -59,6 +59,13 @@ class OrionClimate(OrionEntity, ClimateEntity):
         return None
 
     @property
+    def extra_state_attributes(self) -> dict[str, bool | None] | None:
+        """A zone can still be enabled while shared power makes it appear off."""
+        if status := self.coordinator.data:
+            return {"control_enabled": status.zones[self.side].enabled}
+        return None
+
+    @property
     def hvac_mode(self) -> HVACMode | None:
         if not (status := self.coordinator.data):
             return None

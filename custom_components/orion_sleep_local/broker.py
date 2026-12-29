@@ -153,7 +153,7 @@ class Broker:
             await asyncio.sleep(delay)
             delay = min(delay * 2, 60)
 
-    async def publish(self, command: str) -> None:
+    async def publish(self, command: str, *, qos: int = 1) -> None:
         """Only the controller constructs commands. Never retain them."""
         topic = f"orion/{self.serial}/in"
         try:
@@ -164,10 +164,10 @@ class Broker:
                             translation_domain=DOMAIN, translation_key="offline"
                         )
                     await mqtt.async_publish(
-                        self.hass, topic, command, qos=1, retain=False
+                        self.hass, topic, command, qos=qos, retain=False
                     )
                 elif self._client is not None:
-                    await self._client.publish(topic, command, qos=1, retain=False)
+                    await self._client.publish(topic, command, qos=qos, retain=False)
                 else:
                     raise HomeAssistantError(
                         translation_domain=DOMAIN, translation_key="offline"

@@ -68,7 +68,7 @@ The editor lets you choose a bed, set a title, name each side, and hide heart an
 - **Pillows** — A person icon means the sensor detects someone on that side. A clear pillow means empty. A dash means the reading is missing or stale. Occupancy is independent of heating, cooling and power. The names below the bed are labels you choose.
 - **Bedding** — Blue light moves toward the foot for cooling and coral light moves toward the pillows for heating. The card [estimates demand](docs/protocol.md#bedding-animation) from confirmed readings. Actual heater and cooler activity is unverified. Enable reduced motion on your device to keep the colors still.
 - **Controls** — Tap the large temperature to turn that side on or off. An off side shows its last reported target in gray. Tap **−** or **+** to adjust an active side in 0.5 °C or 1 °F steps. Consecutive taps send one request after a brief pause. To open Home Assistant’s climate panel, tap **•••** and then the **Now** reading.
-- **Temperature curve** — Drag a point, tap a time or adjust a temperature. The sliders button shifts all four times or temperatures together and lets you copy the other side. **Save curve** stores the plan. **Follow curve** enables it for an already powered side. [See the timing and override guide](docs/temperature-curve.md).
+- **Temperature curve** — Drag a point, tap a time or adjust a temperature. The sliders button shifts all four times or temperatures together and lets you copy the other side. **Save curve** stores the plan. **Follow curve** turns that side on at bedtime and follows the saved temperatures. [See the timing and override guide](docs/temperature-curve.md).
 - **Bed details (•••)** — See occupancy, heart rate, breathing rate and room humidity. Tap a reading for its history. **Quiet** toggles quiet mode, **Light** opens color and brightness controls, and **Both off** stops both sides. Tap the up arrow or press Escape to collapse the details. Faults and offline warnings always stay visible.
 
 For a single bed, the minimal YAML is `type: custom:orion-sleep-card`. All other fields are optional.
@@ -98,14 +98,16 @@ data:
 
 Standard climate actions use Home Assistant’s configured temperature unit. The two-side action always uses °C. The accepted range is 10–45 °C. A particular bed may apply narrower limits.
 
-Use **Follow left curve** or **Follow right curve** to start or stop following a saved curve. The integration schedules the next change for each side with a one-shot timer. A curve never powers on a side. [Upgrading from 0.4](docs/temperature-curve.md#upgrading-from-04) preserves your saved curves and starts enabled ones paused.
+Turn on **Follow left curve** or **Follow right curve** to schedule that side. When the side is off, the card shows **Starts at** with its next bedtime. **Skip tonight** cancels one night. Turning off a side during the night keeps it off until the next bedtime. The wake-up point sets the final temperature and leaves power on.
+
+**Upgrading to 0.6** — Restart Home Assistant and refresh the dashboard. Saved curves carry over with enabled ones paused. Check each bedtime and tap **Resume** on the sides you want to start automatically. [Read the upgrade guide](docs/temperature-curve.md#upgrading-to-06).
 
 The integration never starts the bed on setup, reconnect, or reboot. Commands wait for live confirmation. If a command times out, check the current state before retrying. The temperature target can be accepted well before the pad reaches it.
 
 ## Troubleshooting and privacy
 
 - **No reports** — Check that the hub connected to the broker on 1883, Home Assistant is on the app listener, and the firewall allows each connection. Check for a public DNS alias or IPv6 answer that could bypass the local override. A retained report cannot complete setup.
-- **Unavailable entities** — A broker disconnect or 20 seconds without a valid report marks live readings and controls unavailable. Saved curves remain editable. After the bed reconnects, use **Resume** to continue a paused curve on a powered side. A frozen sleep sensor only affects that side’s occupancy and vitals.
+- **Unavailable entities** — A broker disconnect or 20 seconds without a valid report marks live readings and controls unavailable. Saved curves remain editable. A gap before bedtime can recover in time for the scheduled start. If a curve shows **Paused**, check the bed and tap **Resume** after it reconnects. A frozen sleep sensor only affects that side’s occupancy and vitals.
 - **Both sides occupied** — Sensor coverage can overlap. Matching readings do not establish that two people are present. Sleep readings are unsuitable for medical decisions.
 - **Privacy** — Home Assistant may record the history of enabled sensors. Disable unwanted entities or [exclude them from Recorder](https://www.home-assistant.io/integrations/recorder/#configure-filter). Integration diagnostics omit credentials, network addresses, serials, occupancy, and vital signs. Avoid sharing raw MQTT output.
 - **Wi-Fi signal** — Enable this diagnostic entity under the device’s entity settings if needed. Firmware appears on the device page.

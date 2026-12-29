@@ -128,7 +128,7 @@
   "services": {
     "save_curve": {
       "name": "Save temperature curve",
-      "description": "Save four daily temperature points for the selected side. The curve only adjusts a side that is already on.",
+      "description": "Save four daily temperature points without changing power. Enable Follow curve to turn this side on at bedtime.",
       "fields": {
         "mode": { "name": "Temperature changes", "description": "Change temperature at each phase or gradually between phases." },
         "unit": { "name": "Temperature unit" },
@@ -142,11 +142,11 @@
     },
     "resume_curve": {
       "name": "Resume temperature curve",
-      "description": "Resume the curve on a powered side. During the night, apply the current target immediately."
+      "description": "Clear a pause, hold or skip. An off side waits for the next bedtime. A running side uses the current target during the night."
     },
     "skip_tonight": {
       "name": "Skip tonight",
-      "description": "Skip the current or upcoming night’s temperature changes, including wake-up."
+      "description": "Skip the current or upcoming night, including automatic startup and wake-up adjustments."
     },
     "set_temperatures": {
       "name": "Set both temperatures",
@@ -168,11 +168,12 @@
     "invalid_entry": { "message": "The saved bed serial number is invalid. Add the bed again." },
     "mqtt_unavailable": { "message": "Home Assistant’s MQTT connection is unavailable." },
     "offline": { "message": "The bed went offline. Wait for a fresh report before trying again." },
-    "publish_failed": { "message": "The MQTT broker did not acknowledge the command. Check the bed’s state before retrying." },
+    "publish_failed": { "message": "Could not send the MQTT command. Check the bed’s state before retrying." },
     "unconfirmed": { "message": "The bed did not confirm the change within 15 seconds. Check its state before retrying." },
     "state_changed": { "message": "The bed changed again while the command was in progress. Check its current settings." },
     "hub_fault": { "message": "The hub reports a fault. Check the device before enabling temperature control." },
     "hub_not_ready": { "message": "The hub is not ready for temperature control. Check its system state." },
+    "other_side_enabled": { "message": "Starting the hub could also turn on the other side. Check both sides and use Both off before starting just one." },
     "invalid_target": { "message": "Set a target between 10 and 45 °C for a valid side." },
     "invalid_light": { "message": "Choose a valid RGB color and brightness." },
     "invalid_mode": { "message": "Use Heat/cool to set a target. To stop temperature control, turn off the side." }

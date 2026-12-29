@@ -1,4 +1,4 @@
-"""Round-trip a Home Assistant climate action through a private loopback broker."""
+"""Round-trip manual and scheduled commands through a private loopback broker."""
 
 import asyncio
 import json
@@ -49,25 +49,29 @@ async def broker_port(
         await broker.wait()
 
 
-def _status(left_target: float) -> str:
+def _status(left_target: float, *, running: bool = True, enabled: bool = True) -> str:
     return json.dumps(
         {
             "type": "status",
             "serial": "SIM123",
-            "system_state": "SYSTEM_ON",
+            "system_state": "SYSTEM_ON" if running else "SYSTEM_OFF",
             "tec": {
-                "left": {"control_enabled": True, "setpoint": left_target},
-                "right": {"control_enabled": True, "setpoint": 24},
+                "left": {"control_enabled": enabled, "setpoint": left_target},
+                "right": {"control_enabled": False, "setpoint": 24},
             },
             "temps": {"ib_left": 23, "ib_right": 24},
             "safetyOk": True,
+            "water": {"reservoir": 1, "ctank_left": 1, "ctank_right": 1},
             "errors": {"PUMP_CURRENT": 0},
         }
     )
 
 
-async def test_climate_round_trip(hass: HomeAssistant, broker_port: int) -> None:
-    """Verify the wire command, then confirm the change with fresh telemetry."""
+@pytest.fixture
+async def loopback(
+    hass: HomeAssistant, broker_port: int
+) -> AsyncIterator[tuple[MockConfigEntry, aiomqtt.Client, str]]:
+    """Connect the integration and the simulated hub to our temporary listener."""
     entry = MockConfigEntry(
         domain=DOMAIN,
         data={"host": HOST, "port": broker_port, "serial": "SIM123"},
@@ -88,31 +92,66 @@ async def test_climate_round_trip(hass: HomeAssistant, broker_port: int) -> None
                 "climate", DOMAIN, "SIM123_left"
             )
             assert left is not None
-            async with asyncio.timeout(5):
-                # Repeat until the integration's background subscription is ready.
-                while (state := hass.states.get(left)) is None or state.attributes.get(
-                    "temperature"
-                ) != 22:
-                    await hub.publish("orion/SIM123/out", _status(22), qos=1)
-                    await asyncio.sleep(0.05)
-                assert state.attributes["current_temperature"] == 23
-
-                async with asyncio.TaskGroup() as group:
-                    group.create_task(
-                        hass.services.async_call(
-                            "climate",
-                            "set_temperature",
-                            {"entity_id": left, "temperature": 21.5},
-                            blocking=True,
-                        )
-                    )
-                    command = await anext(hub.messages)
-                    assert command.payload == b"SET LEFT 21.5"
-                    assert command.qos == 1
-                    assert not command.retain
-                    await hub.publish("orion/SIM123/out", _status(21.5), qos=1)
-            await hass.async_block_till_done()
-            assert hass.states.get(left).attributes["temperature"] == 21.5
+            yield entry, hub, left
         finally:
             assert await hass.config_entries.async_unload(entry.entry_id)
         assert entry.state is ConfigEntryState.NOT_LOADED
+
+
+async def _report_until_ready(
+    hass: HomeAssistant, hub: aiomqtt.Client, left: str, *, running: bool
+) -> None:
+    """Repeat until the integration's background subscription is ready."""
+    report = _status(22, running=running, enabled=running)
+    while (state := hass.states.get(left)) is None or state.attributes.get(
+        "temperature"
+    ) != 22:
+        await hub.publish("orion/SIM123/out", report, qos=0)
+        await asyncio.sleep(0.05)
+    assert state.attributes["current_temperature"] == 23
+
+
+async def test_climate_round_trip(hass: HomeAssistant, loopback) -> None:
+    """Verify the wire command, then confirm the change with fresh telemetry."""
+    _, hub, left = loopback
+    async with asyncio.timeout(5):
+        await _report_until_ready(hass, hub, left, running=True)
+        async with asyncio.TaskGroup() as group:
+            group.create_task(
+                hass.services.async_call(
+                    "climate",
+                    "set_temperature",
+                    {"entity_id": left, "temperature": 21.5},
+                    blocking=True,
+                )
+            )
+            command = await anext(hub.messages)
+            assert command.payload == b"SET LEFT 21.5"
+            assert command.qos == 1
+            assert not command.retain
+            await hub.publish("orion/SIM123/out", _status(21.5), qos=1)
+    await hass.async_block_till_done()
+    assert hass.states.get(left).attributes["temperature"] == 21.5
+
+
+async def test_bedtime_round_trip(hass: HomeAssistant, loopback) -> None:
+    """Both steps of a scheduled start use unretained QoS 0 on the wire."""
+    entry, hub, left = loopback
+    bed = entry.runtime_data
+    async with asyncio.timeout(5):
+        await _report_until_ready(hass, hub, left, running=False)
+        assert hass.states.get(left).state == "off"
+        async with asyncio.TaskGroup() as group:
+            group.create_task(bed.start_curve_sides({"left": 19.5}, lambda: True))
+            for payload, running in ((b"SET LEFT 19.5", False), (b"SYSTEM ON", True)):
+                command = await anext(hub.messages)
+                assert command.payload == payload
+                assert command.qos == 0
+                assert not command.retain
+                await hub.publish(
+                    "orion/SIM123/out", _status(19.5, running=running), qos=0
+                )
+    await hass.async_block_till_done()
+    assert hass.states.get(left).state == "heat_cool"
+    assert hass.states.get(left).attributes["temperature"] == 19.5
+    assert bed.data.zones["right"].enabled is False

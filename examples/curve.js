@@ -68,6 +68,9 @@ const demoCurves = (() => {
 
   const running = (side) =>
     state("system") === "SYSTEM_ON" && state(side) === "heat_cool";
+  const canStart = (side) =>
+    state(side) === "off" &&
+    ["SYSTEM_ON", "SYSTEM_OFF"].includes(state("system"));
   const blocked = () =>
     ["safety_problem", "fault", "check_water"].some(
       (key) => state(key) !== "off",
@@ -89,7 +92,14 @@ const demoCurves = (() => {
         next: snapshot(curve, until).target,
       };
     }
-    if (!running(side)) return { status: "waiting" };
+    if (canStart(side)) {
+      return {
+        status: "scheduled",
+        at: current.nextNight,
+        next: snapshot(curve, current.nextNight).target,
+      };
+    }
+    if (!running(side)) return { status: "starting" };
     return { ...current, status: active ? "following" : "waiting" };
   }
 
@@ -114,6 +124,7 @@ const demoCurves = (() => {
       add("sensor", side + "_curve_phase", reading.phase ?? "none", {
         curve,
         revision,
+        starts_at_bedtime: true,
         status: reading.status,
         next_at,
         planned_temperature: reading.active ? snapshot(curve).target : null,
@@ -124,14 +135,20 @@ const demoCurves = (() => {
     card.hass = hass;
   }
 
-  function apply(side) {
-    if (!running(side) || blocked()) return;
-    const { target } = snapshot(plans[side].curve);
+  function apply(side, timer = false) {
+    if (blocked()) return;
+    const { target, nextNight } = snapshot(plans[side].curve);
+    if (!running(side)) {
+      // Only the exact bedtime event can start an idle side, never an edit,
+      // a resume action, or an intermediate point in the bedtime phase.
+      if (!timer || now !== nextNight - day || !canStart(side)) return;
+      if (state("system") === "SYSTEM_OFF") update("system", "SYSTEM_ON");
+    }
     const temperature =
       unit.value === "°F"
         ? Math.round(target * 1.8 + 32)
         : Math.round(target * 10) / 10;
-    update(side, "heat_cool", { temperature });
+    update(side, "heat_cool", { temperature, control_enabled: true });
   }
 
   advance.onclick = () => {
@@ -143,7 +160,7 @@ const demoCurves = (() => {
     for (const [side, at] of events) {
       if (at !== now) continue;
       plans[side].override = null;
-      apply(side);
+      apply(side, true);
     }
     publish();
   };
@@ -185,14 +202,15 @@ const demoCurves = (() => {
         throw new Error("Start the curve first.");
       const { active } = snapshot(plan.curve);
       if (service === "skip_tonight") override(plan, "skipped");
-      else if (blocked() || (service !== "turn_on" && !running(side)))
+      else if (blocked() || (!running(side) && !canStart(side)))
         throw new Error("The bed is not ready.");
       else if (service === "turn_on" || service === "resume_curve") {
         plan.enabled = true;
         plan.override = null;
-        if (active) apply(side);
+        if (active && running(side)) apply(side);
       } else if (
         service === "hold_curve" &&
+        running(side) &&
         active &&
         plan.override?.status !== "skipped"
       )
@@ -204,7 +222,12 @@ const demoCurves = (() => {
 
   function manual(side, service) {
     const plan = plans[side];
-    if (plan.enabled && !blocked() && snapshot(plan.curve).active) {
+    if (
+      plan.enabled &&
+      !blocked() &&
+      plan.override?.status !== "skipped" &&
+      snapshot(plan.curve).active
+    ) {
       if (service === "turn_off") override(plan, "skipped");
       else if (!plan.override) override(plan, "hold");
     }

@@ -5,7 +5,6 @@ from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
 import pytest
-from homeassistant.exceptions import ServiceValidationError
 from pytest_homeassistant_custom_component.common import async_fire_time_changed_exact
 from test_homeassistant import hub as hub
 
@@ -241,21 +240,19 @@ async def test_power_off_skips_without_reenabling(hass, hub, curves, advance, ac
         assert curves.view("right").attributes["status"] == "skipped"
     assert curves.view("left").attributes["status"] == "skipped"
     assert curves.view("left").next_at == TOMORROW
-    with pytest.raises(ServiceValidationError) as err:
-        await curves.control("left", "resume")
-    assert err.value.translation_key == "curve_side_off"
     await advance(180)
     expected = {"climate": ["CLEAR LEFT"], "external": [], "clear_both": ["CLEAR BOTH"]}
     assert hub.commands == expected[action]
     assert hub.state("climate", "left").state == "off"
 
 
-async def test_start_does_not_enable_idle_zone(hub, curves, advance):
+async def test_enabling_midnight_waits_for_next_bedtime(hub, curves, advance):
     await start(curves, side="right")
-    assert curves.view("right").attributes["status"] == "waiting"
+    assert curves.view("right").attributes["status"] == "scheduled"
     assert curves.view("right").phase == "none"
     assert not curves.view("right").attributes["active"]
-    assert curves.view("right").next_at is None
+    assert curves.view("right").next_at == TOMORROW
+    assert curves.view("right").attributes["next_temperature"] == 22
     await advance(60)
     assert not hub.commands
     assert hub.state("climate", "right").state == "off"

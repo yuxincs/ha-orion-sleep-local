@@ -18,7 +18,7 @@ This project tested writes **only in simulation**. The local 2.6.3 observation d
 | Topic | Sender | Payload |
 | --- | --- | --- |
 | `orion/<serial>/out` | Hub | JSON status report |
-| `orion/<serial>/in` | Home Assistant | One UTF-8 command, QoS 1, retain disabled |
+| `orion/<serial>/in` | Home Assistant | One UTF-8 command, retain disabled. Manual controls use QoS 1 and curve commands use QoS 0. |
 
 Discovery listens to `orion/+/out` unless a serial is given. Runtime subscriptions name one bed. A report must have `type = status`, a matching serial in the topic and body, and a recognized zone, temperature or sensor field. Short online announcements and retained messages do not establish availability.
 
@@ -76,4 +76,6 @@ When a newly detected side exactly matches the two valid rates of an established
 
 Targets are rounded to two decimal places and validated against the [published Celsius range](https://docs.orionsleep.com/api/devices). The integration sends `SYSTEM ON` only when a new target has been confirmed and the system is still off. Pending startup means the request was accepted. Heating or cooling may take longer.
 
-Requests for one bed run in sequence. Each publish has a five-second timeout followed by up to 15 seconds for confirmation. A broker acknowledgement or echoed command alone cannot confirm the new state. A disconnect or falling uptime invalidates outstanding requests. The integration does not replay commands, restore targets on reboot, or expose arbitrary commands, firmware, Wi-Fi, or low-level actuator operations.
+At bedtime, a curve can start an off side when the latest report confirms normal fault, safety and water readings. Two simultaneous starts use `SET BOTH`. Before sending `SYSTEM ON`, the integration checks that every unrequested side is disabled and that the bedtime is still valid. Other curve changes require the selected side to be running.
+
+Requests for one bed run in sequence. Each publish has a five-second timeout followed by up to 15 seconds for confirmation. Curve commands use QoS 0 to avoid queuing unacknowledged commands for retransmission on reconnect. All commands still require a fresh matching report. A disconnect or falling uptime invalidates outstanding requests. The integration does not replay commands, restore targets on reboot, or expose arbitrary commands, firmware, Wi-Fi, or low-level actuator operations.

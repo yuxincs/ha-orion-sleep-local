@@ -392,7 +392,7 @@
     .plans .mini { color:var(--accent); width:38px; height:20px; flex:none; }
     .plans button[data-status=unconfigured] .mini, .plans button[data-status=off] .mini {color:var(--muted);}
     .plans button[data-status=hold],.plans button[data-status=paused] { background:#c7b9ff14; }
-    .plans button[data-status=hold] .mini, .plans button[data-status=paused] .mini, .plans button[data-status=skipped] .mini { display:none; }
+    .plans button:is([data-status=hold],[data-status=paused],[data-status=skipped],[data-status=scheduled]) .mini { display:none; }
     @container (max-width:424px) {
       .plans { padding-inline:12px; }
       .plans .mini {width:31px;}
@@ -697,8 +697,8 @@
       </div>
       <div class="curve-run" hidden>
         <div class="follow-line">
-          <div><b>Follow curve</b><div class="when"></div></div>
-          <button role="switch" aria-label="Follow curve" aria-checked="false" class="follow"></button>
+          <div><b>Follow curve</b><div class="when" id="curve-timing"></div></div>
+          <button role="switch" aria-label="Follow curve" aria-describedby="curve-timing" aria-checked="false" class="follow"></button>
         </div>
         <div class="curve-actions">
           <button class="apply-now" hidden></button>
@@ -908,7 +908,7 @@
         isLive(this.card.state(side + "_curve_phase"))
       );
     }
-    summary(side) {
+    summary(side, detail = false) {
       const data = this.data(side);
       const date = new Date(data.next_at);
       const next =
@@ -922,6 +922,13 @@
         return next ? "Hold until " + next : "On hold";
       if (data.status === "skipped") return "Skipped tonight";
       if (data.status === "paused") return "Paused";
+      if (data.status === "starting") return "Starting…";
+      if (data.status === "scheduled") {
+        const start = next ? "Starts at " + next : "Starts at bedtime";
+        return detail && nextTemp !== null
+          ? start + " · " + setpoint(nextTemp, this.card.unit) + this.card.unit
+          : start;
+      }
       if (data.status === "waiting" && !next) return "Waiting for power";
       if (next && nextTemp !== null)
         return setpoint(nextTemp, this.card.unit) + "° at " + next;
@@ -1099,7 +1106,13 @@
       const edit = !this.saved || this.dirty;
       const disconnected = this.card._hass?.connected === false;
       const locked = !!this.busy || !!this.discard || disconnected;
-      const running = this.card.limits(side).on && !this.card.offline;
+      const { on, ready } = this.card.limits(side);
+      const running = on && ready;
+      const canSchedule =
+        data.starts_at_bedtime === true &&
+        ready &&
+        !on &&
+        ["SYSTEM_ON", "SYSTEM_OFF"].includes(this.card.value("system"));
       const unsafe =
         this.card.offline ||
         this.card.fault ||
@@ -1189,7 +1202,11 @@
       const follow = this.$(".follow");
       follow.setAttribute("aria-checked", this.enabled);
       follow.disabled = locked || (!this.enabled && unsafe);
-      this.$(".when").textContent = this.enabled ? this.summary(side) : "Off";
+      this.$(".when").textContent = this.enabled
+        ? this.summary(side, true)
+        : data.starts_at_bedtime === true
+          ? "Turns this side on at bedtime"
+          : "Off";
       // Saving an edit never changes the bed. Offer the new target separately
       // when the running side still has a different temperature set.
       const apply = this.$(".apply-now");
@@ -1213,8 +1230,12 @@
             : op === "hold_curve"
               ? data.status !== "following"
               : data.status === "skipped" || data.status === "paused");
+        const rearm = op === "resume_curve" && canSchedule;
         btn.disabled =
-          locked || (op !== "skip_tonight" && (!running || unsafe));
+          locked || (op !== "skip_tonight" && (unsafe || (!running && !rearm)));
+        if (rearm)
+          btn.setAttribute("aria-description", "Starts at next bedtime");
+        else btn.removeAttribute("aria-description");
       }
     }
 
@@ -1530,7 +1551,11 @@
         !this.state("turn_off_both") ||
         this.state("turn_off_both").state === "unavailable" ||
         this.pending.has("turn_off_both") ||
-        SIDES.every((s) => this.value(s) === "off");
+        SIDES.every(
+          (s) =>
+            this.value(s) === "off" &&
+            this.state(s)?.attributes?.control_enabled !== true,
+        );
       off.setAttribute("aria-busy", this.pending.has("turn_off_both"));
       label(off, "Turn off both sides");
     }

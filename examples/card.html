@@ -181,20 +181,21 @@
         }
         if (service === "press") {
           for (const side of ["left", "right"]) {
-            update(side, "off");
+            update(side, "off", { control_enabled: false });
             demoCurves.manual(side, "turn_off");
           }
         } else if (service === "set_temperature") {
-          update(key, "heat_cool", { temperature: data.temperature });
+          update(key, "heat_cool", {
+            temperature: data.temperature,
+            control_enabled: true,
+          });
+        } else if (domain === "climate") {
+          const enabled = service !== "turn_off";
+          update(key, enabled ? "heat_cool" : "off", {
+            control_enabled: enabled,
+          });
         } else {
-          update(
-            key,
-            service === "turn_off"
-              ? "off"
-              : domain === "climate"
-                ? "heat_cool"
-                : "on",
-          );
+          update(key, service === "turn_off" ? "off" : "on");
         }
         if (domain === "climate") demoCurves.manual(key, service);
       }
@@ -243,6 +244,7 @@
                   : 23.3;
           add("climate", side, powered ? "heat_cool" : "off", {
             ...limits(),
+            control_enabled: powered,
             temperature,
             current_temperature,
           });

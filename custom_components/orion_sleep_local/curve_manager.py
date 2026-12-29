@@ -1,4 +1,4 @@
-"""Event-driven nightly profiles. Only explicit manual commands can power a zone."""
+"""Event-driven nightly profiles. Only the bedtime boundary can start a side."""
 
 import logging
 from collections.abc import Callable
@@ -23,6 +23,7 @@ if TYPE_CHECKING:
 _LOGGER = logging.getLogger(__name__)
 _OPTIONS = "temperature_curves"
 _DAY = timedelta(days=1)
+_MAX_LAG = timedelta(minutes=1)
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,6 +69,10 @@ def _invalid(key: str) -> ServiceValidationError:
 
 def _running(status: Status | None, side: str) -> bool:
     return bool(status and status.system == "SYSTEM_ON" and status.zones[side].enabled)
+
+
+def _starting(status: Status | None, side: str) -> bool:
+    return bool(status and status.system == "PENDING_ON" and status.zones[side].enabled)
 
 
 def _unsafe(status: Status, side: str) -> bool:
@@ -153,12 +158,21 @@ class CurveManager:
             self.bed.async_update_listeners()
 
     @callback
-    def interrupt(self) -> None:
-        """Suspend without sending anything, even on an immediate reconnect."""
+    def interrupt(self, *, preserve_bedtimes: bool = False) -> None:
+        """Pause active nights. A telemetry gap need not cancel a future bedtime."""
         for side, plan in self._plans.items():
-            if plan.enabled:
-                plan.paused = True
-                self._refresh(side)
+            if not plan.enabled:
+                continue
+            view = self._views[side]
+            if (
+                preserve_bedtimes
+                and view.attributes["status"] in {"scheduled", "waiting", "skipped"}
+                and view.next_at is not None
+                and view.next_at > dt_util.utcnow()
+            ):
+                continue
+            plan.paused = True
+            self._refresh(side)
 
     async def save(
         self,
@@ -228,8 +242,15 @@ class CurveManager:
             state = "skipped"
             when = plan.skip_until
             target = plan.curve.at(dt_util.as_local(when)).target
+        elif _starting(status or self.bed.data, side):
+            # Wait for SYSTEM_ON before scheduling adjustments. Losing contact
+            # during startup interrupts this night, even before the first step.
+            state = "starting"
         elif not _running(status or self.bed.data, side):
-            state = "waiting"
+            # Enabling or resuming mid-night never starts a side immediately.
+            state = "scheduled"
+            when = plan.curve.phase_time(snapshot.night + _DAY, "bedtime", now.tzinfo)
+            target = plan.curve.at(dt_util.as_local(when)).target
         elif plan.hold_until:
             state = "hold"
             when = plan.hold_until
@@ -243,7 +264,7 @@ class CurveManager:
             when = when.replace(microsecond=0) + timedelta(seconds=1)
             assert plan.curve
             target = plan.curve.at(dt_util.as_local(when)).target
-        show_phase = snapshot is not None and when is not None and state != "skipped"
+        show_phase = state in {"following", "waiting", "hold"}
         self._views[side] = CurveView(
             enabled=plan.enabled,
             phase=snapshot.phase if snapshot and show_phase else "none",
@@ -251,6 +272,7 @@ class CurveManager:
             attributes={
                 "curve": plan.curve.as_dict() if plan.curve else None,
                 "revision": plan.revision,
+                "starts_at_bedtime": True,
                 "status": state,
                 "active": active and show_phase,
                 "planned_temperature": (
@@ -278,17 +300,73 @@ class CurveManager:
                 return
             # No catch-up after sleep or a large wall-clock jump.
             lag = now.astimezone(UTC) - due
-            if not timedelta() <= lag < timedelta(minutes=1) or (
+            if not timedelta() <= lag < _MAX_LAG or (
                 current.phase == "wake_up" and due != current.phase_at
             ):
                 return
-            if _running(self.bed.data, side):
-                try:
+            try:
+                if _running(self.bed.data, side):
                     await self._apply(side, current)
-                except HomeAssistantError as err:
-                    _LOGGER.warning("Paused %s temperature curve: %s", side, err)
+                elif (
+                    self.bed.data
+                    and current.phase != "wake_up"
+                    and due
+                    == plan.curve.phase_time(current.night, "bedtime", now.tzinfo)
+                ):
+                    await self._bedtime(side, current, due, now)
+            except HomeAssistantError as err:
+                _LOGGER.warning("Could not apply %s temperature curve: %s", side, err)
 
         plan.cancel = async_track_point_in_utc_time(self.bed.hass, fire, due)
+
+    async def _bedtime(
+        self, side: str, current: Snapshot, due: datetime, now: datetime
+    ) -> None:
+        """Claim simultaneous starts before yielding, then confirm them together."""
+        starts = {side: current}
+        for other, plan in self._plans.items():
+            if (
+                other == side
+                or not plan.curve
+                or self._views[other].next_at != due
+                or _running(self.bed.data, other)
+            ):
+                continue
+            snapshot = plan.curve.at(now)
+            if (
+                snapshot.phase != "wake_up"
+                and plan.curve.phase_time(snapshot.night, "bedtime", now.tzinfo) == due
+            ):
+                starts[other] = snapshot
+                # Invalidate its original callback even if already queued.
+                self._changed(other)
+
+        generations = {key: self._plans[key].generation for key in starts}
+
+        def valid() -> bool:
+            # Recheck at the front of the command queue and again before SYSTEM ON.
+            utc = dt_util.utcnow()
+            return (
+                not self._closed
+                and timedelta() <= utc - due < _MAX_LAG
+                and all(
+                    self._plans[key].generation == generations[key]
+                    and utc < snapshot.next_at
+                    for key, snapshot in starts.items()
+                )
+            )
+
+        try:
+            await self.bed.start_curve_sides(
+                {key: snapshot.target for key, snapshot in starts.items()}, valid
+            )
+        except HomeAssistantError:
+            for key, generation in generations.items():
+                plan = self._plans[key]
+                if plan.generation == generation:
+                    plan.paused = True
+                    self._changed(key)
+            raise
 
     def _skip(self, side: str, *, upcoming: bool) -> None:
         """An explicit skip before bedtime applies to the upcoming night."""
@@ -337,7 +415,7 @@ class CurveManager:
                 if current.safety_ok is False or current.fault
                 else "hub_not_ready"
             )
-        if operation != "start" and not _running(current, side):
+        if operation == "hold" and not _running(current, side):
             raise _invalid("curve_side_off")
         snapshot = plan.curve.at(dt_util.now())
         active = snapshot.phase != "wake_up"
@@ -382,11 +460,22 @@ class CurveManager:
                 continue
             if _unsafe(status, side):
                 plan.paused = True
-            elif _running(previous, side) and not _running(status, side):
+            elif previous is None:
+                # Recompute preserved bedtimes on reconnect, before any delayed
+                # timer from the previous session can act on this report.
+                pass
+            elif (_running(previous, side) or _starting(previous, side)) and not (
+                _running(status, side) or _starting(status, side)
+            ):
                 self._skip(side, upcoming=False)
-            elif not _running(previous, side) and _running(status, side):
-                pass  # Recompute the next boundary without sending anything.
-            elif previous and _running(status, side) and not plan.skipping:
+            elif (
+                _running(previous, side) != _running(status, side)
+                or _starting(previous, side) != _starting(status, side)
+                or (status.system == "SYSTEM_OFF" and previous.system != status.system)
+            ):
+                # A shared shutdown also invalidates a queued start on an idle side.
+                pass
+            elif _running(status, side) and not plan.skipping:
                 target = status.zones[side].target
                 if (
                     target is None
