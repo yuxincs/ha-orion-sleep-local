@@ -12,7 +12,14 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
 from .broker import Broker
-from .const import COMMAND_TIMEOUT, CONF_SERIAL, DOMAIN, SIDES, STATUS_TIMEOUT
+from .const import (
+    COMMAND_TIMEOUT,
+    CONF_SERIAL,
+    CONF_SWAP_SLEEP_SENSORS,
+    DOMAIN,
+    SIDES,
+    STATUS_TIMEOUT,
+)
 from .curve_manager import CurveManager
 from .protocol import Status, format_temperature
 from .sleep import SleepSensors
@@ -45,6 +52,23 @@ class OrionCoordinator(DataUpdateCoordinator[Status | None]):
         self._generation = 0
         self._pending: tuple[Confirmation, asyncio.Future[bool]] | None = None
         self.curves = CurveManager(self, entry)
+        entry.async_on_unload(entry.add_update_listener(self._options_updated))
+
+    def _sync_readings(self) -> bool:
+        """Assign complete readings after filtering in the original sensor order."""
+        assert self.config_entry is not None
+        readings = self._sleep.readings
+        if self.config_entry.options.get(CONF_SWAP_SLEEP_SENSORS, False):
+            readings = {"left": readings["right"], "right": readings["left"]}
+        if readings == self.readings:
+            return False
+        self.readings = readings
+        return True
+
+    async def _options_updated(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
+        """Apply orientation live, preserving the MQTT session and running curves."""
+        if self._sync_readings():
+            self.async_update_listeners()
 
     async def _async_update_data(self) -> Status | None:
         """There is no polling command. A manual refresh uses the latest report."""
@@ -83,10 +107,9 @@ class OrionCoordinator(DataUpdateCoordinator[Status | None]):
             if not future.done() and check(status):
                 future.set_result(True)
 
-        readings = self._sleep.readings
-        if status != self.data or readings != self.readings:
+        readings_changed = self._sync_readings()
+        if status != self.data or readings_changed:
             self.curves.observe(self.data, status)
-            self.readings = readings
             self.async_set_updated_data(status)
         else:
             # Keep the latest clock and uptime without rewriting unchanged states.
@@ -111,8 +134,7 @@ class OrionCoordinator(DataUpdateCoordinator[Status | None]):
             self.offline()
             return
         self._sleep.expire(now)
-        if self.readings != self._sleep.readings:
-            self.readings = self._sleep.readings
+        if self._sync_readings():
             self.async_update_listeners()
         self._schedule_timer()
 

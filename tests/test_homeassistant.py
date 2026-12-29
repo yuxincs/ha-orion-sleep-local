@@ -9,6 +9,7 @@ import pytest
 from homeassistant.components import mqtt
 from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
@@ -20,7 +21,7 @@ from pytest_homeassistant_custom_component.common import (
     async_fire_time_changed,
 )
 
-from custom_components.orion_sleep_local.const import DOMAIN
+from custom_components.orion_sleep_local.const import CONF_SWAP_SLEEP_SENSORS, DOMAIN
 from custom_components.orion_sleep_local.diagnostics import (
     async_get_config_entry_diagnostics,
 )
@@ -176,6 +177,94 @@ async def test_card_entity_discovery(hass, hub):
             assert display["tk"] == key
 
 
+async def _set_sensor_swap(hass, hub, enabled):
+    """Use the per-bed options form just as the HA frontend does."""
+    flow = hass.config_entries.options
+    result = await flow.async_init(hub.entry.entry_id)
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "init"
+    (field,) = result["data_schema"].schema
+    assert field == CONF_SWAP_SLEEP_SENSORS
+    assert field.default() is hub.entry.options.get(CONF_SWAP_SLEEP_SENSORS, False)
+    result = await flow.async_configure(
+        result["flow_id"], {CONF_SWAP_SLEEP_SENSORS: enabled}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+
+
+@pytest.mark.parametrize("active", ["sensor1", "sensor2"])
+async def test_swap_sleep_sensors_live_and_revert(hass, hub, freezer, active):
+    """Only the three sleep readings move, including on subsequent updates."""
+    original = "left" if active == "sensor1" else "right"
+    swapped = "right" if active == "sensor1" else "left"
+    bed = hub.entry.runtime_data
+
+    async def report(tick):
+        hub.raw["sensors"] = {
+            key: sensor(tick, 0 if key == active else 5)
+            for key in ("sensor1", "sensor2")
+        }
+        hub.push()
+        await hass.async_block_till_done()
+        freezer.tick(timedelta(seconds=1))
+
+    def check(occupied, empty):
+        assert hub.state("binary_sensor", f"{occupied}_occupancy").state == "on"
+        assert hub.state("sensor", f"{occupied}_heart").state == "68"
+        assert hub.state("sensor", f"{occupied}_breathing").state == "15"
+        assert hub.state("binary_sensor", f"{empty}_occupancy").state == "off"
+        assert hub.state("sensor", f"{empty}_heart").state == "unknown"
+        assert hub.state("sensor", f"{empty}_breathing").state == "unknown"
+        assert hub.state("sensor", "left_temperature").state == "21.5"
+        assert hub.state("sensor", "right_temperature").state == "23.0"
+        assert hub.state("climate", "left").state == "heat_cool"
+        assert hub.state("climate", "right").state == "off"
+        assert not hub.commands
+
+    for tick in range(5):
+        await report(tick)
+    check(original, swapped)
+    await _set_sensor_swap(hass, hub, True)
+    assert hub.entry.runtime_data is bed
+    check(swapped, original)
+    await report(5)
+    check(swapped, original)
+    bed.offline()
+    assert hub.state("binary_sensor", f"{swapped}_occupancy").state == STATE_UNAVAILABLE
+    for tick in range(6, 11):
+        await report(tick)
+    check(swapped, original)
+    await _set_sensor_swap(hass, hub, False)
+    check(original, swapped)
+
+
+async def test_sensor_swap_persists_and_follows_single_sensor_timeout(
+    hass, hub, freezer
+):
+    await _set_sensor_swap(hass, hub, True)
+    assert await hass.config_entries.async_reload(hub.entry.entry_id)
+    for tick in range(6):
+        hub.raw["sensors"] = {"sensor1": sensor(tick, 0), "sensor2": sensor(tick, 5)}
+        hub.push()
+        await hass.async_block_till_done()
+        freezer.tick(timedelta(seconds=1))
+    assert hub.state("binary_sensor", "right_occupancy").state == "on"
+    # Only sensor 2 advances. Sensor 1 must time out on its reassigned side.
+    freezer.tick(timedelta(seconds=8))
+    hub.raw["sensors"]["sensor2"] = sensor(14, 5)
+    hub.push()
+    await hass.async_block_till_done()
+    freezer.tick(timedelta(seconds=7))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hub.state("binary_sensor", "right_occupancy").state == STATE_UNAVAILABLE
+    assert hub.state("sensor", "right_heart").state == STATE_UNAVAILABLE
+    assert hub.state("binary_sensor", "left_occupancy").state == "off"
+    assert hub.state("climate", "right").state == "off"
+    assert not hub.commands
+
+
 async def test_possible_echo_is_unknown_without_duplicate_vitals(hass, hub, freezer):
     """A sensor echo cannot claim a person is present or absent."""
     for tick in range(12):
@@ -193,10 +282,20 @@ async def test_possible_echo_is_unknown_without_duplicate_vitals(hass, hub, free
     assert suspect.attributes["possible_echo"] is True
     assert hub.state("sensor", "right_heart").state == "unknown"
     assert hub.state("sensor", "right_breathing").state == "unknown"
+    await _set_sensor_swap(hass, hub, True)
+    assert hub.state("binary_sensor", "right_occupancy").state == "on"
+    assert (
+        "possible_echo" not in hub.state("binary_sensor", "right_occupancy").attributes
+    )
+    assert hub.state("sensor", "right_heart").state == "68"
+    assert hub.state("sensor", "left_heart").state == "unknown"
+    suspect = hub.state("binary_sensor", "left_occupancy")
+    assert suspect.state == "unknown"
+    assert suspect.attributes["possible_echo"] is True
     hub.raw["sensors"] = {"sensor1": sensor(12, 0), "sensor2": sensor(12, 5)}
     hub.push()
     await hass.async_block_till_done()
-    clear = hub.state("binary_sensor", "right_occupancy")
+    clear = hub.state("binary_sensor", "left_occupancy")
     assert clear.state == "off"
     assert "possible_echo" not in clear.attributes
     assert not hub.commands

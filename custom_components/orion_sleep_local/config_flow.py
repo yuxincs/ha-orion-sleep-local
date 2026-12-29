@@ -15,12 +15,13 @@ from homeassistant.const import (
     CONF_SSL,
     CONF_USERNAME,
 )
+from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import selector
 
 from .broker import Broker
-from .const import CONF_SERIAL, DEFAULT_PORT, DOMAIN
+from .const import CONF_SERIAL, CONF_SWAP_SLEEP_SENSORS, DEFAULT_PORT, DOMAIN
 from .protocol import SERIAL
 
 
@@ -41,6 +42,13 @@ class OrionConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self._config: dict[str, Any] = {}
         self._found: list[str] = []
         self._original: config_entries.ConfigEntry | None = None
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(
+        config_entry: config_entries.ConfigEntry,
+    ) -> config_entries.OptionsFlow:
+        return OrionOptionsFlow()
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
@@ -158,4 +166,28 @@ class OrionConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self._abort_if_unique_id_configured()
         return self.async_create_entry(
             title=f"Orion Sleep {serial[-6:]}", data=self._config
+        )
+
+
+class OrionOptionsFlow(config_entries.OptionsFlow):
+    """Assign sleep sensors independently of the temperature zones."""
+
+    async def async_step_init(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        # Curves can change while the options dialog is open.
+        options = self.config_entry.options
+        if user_input is not None:
+            return self.async_create_entry(title="", data={**options, **user_input})
+
+        return self.async_show_form(
+            step_id="init",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(
+                        CONF_SWAP_SLEEP_SENSORS,
+                        default=options.get(CONF_SWAP_SLEEP_SENSORS, False),
+                    ): bool,
+                }
+            ),
         )

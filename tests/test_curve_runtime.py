@@ -8,6 +8,8 @@ import pytest
 from pytest_homeassistant_custom_component.common import async_fire_time_changed_exact
 from test_homeassistant import hub as hub
 
+from custom_components.orion_sleep_local.const import CONF_SWAP_SLEEP_SENSORS
+
 BEDTIME = datetime(2026, 1, 1, 22, tzinfo=UTC)
 TOMORROW = BEDTIME + timedelta(days=1)
 pytestmark = pytest.mark.freeze_time(BEDTIME)
@@ -78,6 +80,27 @@ async def test_deadlines_through_wake(hub, curves, advance, mode, targets):
     assert wake.next_at == TOMORROW
     assert wake.attributes["next_temperature"] == 22
     assert hub.state("climate", "left").attributes["temperature"] == 23
+
+
+async def test_sensor_swap_preserves_active_curve_and_its_deadline(
+    hass, hub, curves, advance
+):
+    """A profile may change while the sensor options dialog is still open."""
+    flow = hass.config_entries.options
+    form = await flow.async_init(hub.entry.entry_id)
+    await start(curves, mode="steps")
+    saved = hub.entry.options["temperature_curves"]
+    before = curves.view("left")
+    await flow.async_configure(form["flow_id"], {CONF_SWAP_SLEEP_SENSORS: True})
+    await hass.async_block_till_done()
+    assert hub.entry.options["temperature_curves"] == saved
+    assert hub.entry.runtime_data.curves is curves
+    assert curves.view("left") == before
+    assert not hub.commands
+    await advance(60)
+    assert hub.commands == ["SET LEFT 20"]
+    await curves.control("left", "stop")
+    assert hub.entry.options[CONF_SWAP_SLEEP_SENSORS] is True
 
 
 async def test_fractional_step_fires_at_first_whole_second(hass, hub, curves, freezer):

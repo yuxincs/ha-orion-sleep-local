@@ -71,6 +71,8 @@ The editor lets you choose a bed, set a title, name each side, and hide heart an
 | Left | Right | `right_name` | Sam |
 | Right | Left | `left_name` | Alex |
 
+**Wrong pillow occupied?** If only one half is occupied and the other pillow consistently shows a person, open **Settings → Devices & services → Orion Sleep Local → Configure** for that bed and enable **Swap sleep sensors**. This switches occupancy, heart rate and breathing rate for both the card and Home Assistant entities. Temperatures, power, names and curves stay in place. The setting takes effect immediately. Check any automations that use those readings.
+
 - **Temperatures** — The large number is the target. **Now** shows the measured pad temperature. Gray means the side is off or unavailable.
 - **Pillows** — A person icon means occupied. A clear pillow means empty. A dash means uncertain or unavailable. Open **Bed details** to see whether the two sensors may be picking up the same sleeper. Occupancy is independent of heating, cooling and power.
 - **Bedding** — Blue light moves toward the foot for cooling and coral light moves toward the pillows for heating. The card [estimates demand](docs/protocol.md#bedding-animation) from confirmed readings. Actual heater and cooler activity is unverified. Enable reduced motion on your device to keep the colors still.
@@ -115,7 +117,7 @@ The integration never starts the bed on setup, reconnect, or reboot. Commands wa
 
 - **No reports** — Check that the hub connected to the broker on 1883, Home Assistant is on the app listener, and the firewall allows each connection. Check for a public DNS alias or IPv6 answer that could bypass the local override. A retained report cannot complete setup.
 - **Unavailable entities** — A broker disconnect or 20 seconds without a valid report marks live readings and controls unavailable. Saved curves remain editable. A gap before bedtime can recover in time for the scheduled start. If a curve shows **Paused**, check the bed and tap **Resume** after it reconnects. A frozen sleep sensor only affects that side’s occupancy and vitals.
-- **Signal overlap** — One sleeper can trigger both sensors. When the [occupancy filter](docs/protocol.md#sleep-readings) suspects an echo, Home Assistant shows the second side as `unknown` with `possible_echo: true` and hides its rates. Automations should check explicitly for `on` or `off`. Both sides can still show occupied if HA starts while the bed is occupied or the signals diverge. Sleep readings are unsuitable for medical decisions.
+- **Signal overlap** — One sleeper can trigger both sensors. When the [occupancy filter](docs/protocol.md#sleep-readings) suspects an echo, Home Assistant shows the second side as `unknown` with `possible_echo: true` and hides its rates. The first sensor to respond can be on the other half of the bed. Check orientation when one pillow shows occupied and the other is empty. Automations should check explicitly for `on` or `off`. Sleep readings are unsuitable for medical decisions.
 - **Privacy** — Home Assistant may record the history of enabled sensors. Disable unwanted entities or [exclude them from Recorder](https://www.home-assistant.io/integrations/recorder/#configure-filter). Integration diagnostics omit credentials, network addresses, serials, occupancy, and vital signs. Avoid sharing raw MQTT output.
 - **Wi-Fi signal** — Enable this diagnostic entity under the device’s entity settings if needed. Firmware appears on the device page.
 

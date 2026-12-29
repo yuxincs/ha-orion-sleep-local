@@ -36,6 +36,7 @@ async def test_dashboard(hass, hass_client_no_auth, hass_owner_user, local_auth,
     await hass.auth.async_link_user(hass_owner_user, login)
 
     assert await async_setup_component(hass, "frontend", {})
+    assert await async_setup_component(hass, "config", {})
     await hass.async_block_till_done()
     view = {
         "title": "Bed",

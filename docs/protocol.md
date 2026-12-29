@@ -45,7 +45,7 @@ These are application messages. [MQTT 3.1.1 sections 3.12 and 4.3.1](https://doc
 | `ambient.humidity_filtered`, `wifi.rssi` | Relative humidity and Wi-Fi signal strength in dBm. |
 | `errors`, `ptc_ok`, `ltec_ok`, `rtec_ok`, `safetyOk` | Hub-reported fault and safety indications. |
 | `water.reservoir`, `ctank_left`, `ctank_right` | A numeric switch value other than 1 prompts a water check. The meaning of individual abnormal values is uncertain. |
-| `sensors.sensor1`, `sensors.sensor2` | Left and right sleep sensor byte arrays. |
+| `sensors.sensor1`, `sensors.sensor2` | Two sleep sensor byte arrays. The [side assignment](#side-mapping) is configurable per bed. |
 
 ### Bedding animation
 
@@ -73,16 +73,18 @@ The integration requires a clock change after startup and three seconds of susta
 
 Orion uses the sleeper’s left and right when lying on their back. The [community side guide](https://github.com/tdickman/orion-sleep-local-mqtt-home-assistant#entities-per-bed) describes the same convention. Home Assistant keeps those keys. The [dashboard](../README.md#3-add-the-dashboard-card) draws the bed from the foot facing the pillows.
 
-| Dashboard | Hub zone and HA side | Temperature | Sleep reports | Saved name |
-| --- | --- | --- | --- | --- |
-| Left | `right` | `temps.ib_right` | `sensor2` | `right_name` |
-| Right | `left` | `temps.ib_left` | `sensor1` | `left_name` |
+| Dashboard | Hub zone and HA side | Temperature | Default sleep sensor | With **Swap sleep sensors** | Saved name |
+| --- | --- | --- | --- | --- | --- |
+| Left | `right` | `temps.ib_right` | `sensor2` | `sensor1` | `right_name` |
+| Right | `left` | `temps.ib_left` | `sensor1` | `sensor2` | `left_name` |
+
+If one sensor reports occupied while the other reports empty, compare the occupied pillow to the physical bed. Enable **Swap sleep sensors** in that bed's integration options if the sides are reversed. The integration applies the swap after freshness and overlap checks. Occupancy, heart rate, breathing rate, availability and the overlap flag move together. Entity IDs stay the same and recorded history stays with its original entity.
 
 #### One sleeper, two signals
 
 [Community testing](https://github.com/tdickman/orion-sleep-local-mqtt-home-assistant/blob/main/docs/sensor-investigation.md) found that a single sleeper can generate valid reports on both pads. [Ember & Tide](https://github.com/ncbudd/ember-tide/blob/3989d3288d470e97b7949e4fe74566782a93e3ab/core/embertide/engine/presence.py#L322-L538) also checks for near matches.
 
-In one local replay, the second pad reported occupancy about a second after the first. Neither side had usable rates when the ordinary three-second confirmation finished. The signals later agreed intermittently. The filter showed one occupied side during the solo interval and recognized both after a second person joined, even though the second pad never reported empty between those events.
+In one local replay, the second pad reported occupancy about a second after the first. Neither side had usable rates when the ordinary three-second confirmation finished. The signals later agreed intermittently. The filter showed one occupied side during the solo interval and recognized both after a second person joined, even though the second pad never reported empty between those events. The first signal alone cannot identify which half the sleeper was on. Avoid using an overlap event to calibrate the sides.
 
 The following thresholds are local heuristics. Heating, cooling and user-assigned names play no part in detection.
 

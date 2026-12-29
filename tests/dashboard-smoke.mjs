@@ -175,6 +175,24 @@ try {
   await expect(dialog).toBeVisible();
   await page.keyboard.press("Escape");
 
+  // Correct only the sleep sensors in the bed's Home Assistant options.
+  await page.goto(
+    new URL("/config/integrations/integration/orion_sleep_local", url).href,
+  );
+  await page.getByRole("button", { name: "Configure", exact: true }).click();
+  const swap = page.getByRole("checkbox", { name: "Swap sleep sensors" });
+  await expect(swap).not.toBeChecked();
+  await swap.press("Space");
+  await expect(swap).toBeChecked();
+  await page.getByRole("button", { name: "Submit", exact: true }).click();
+  await expect(swap).toBeHidden();
+  await page.goto(url.href);
+  await expect(rightPillow).toHaveAccessibleName("Left side occupied");
+  await expect(leftPillow).toHaveAccessibleName("Right side empty");
+  await expect(target).toHaveText("22.5°C");
+  await control("Bed details").click();
+  await expect(control("Left heart rate, 68 bpm")).toBeVisible();
+
   const button = (name) => page.getByRole("button", { name, exact: true });
   const vitals = page
     .getByText("Show heart and breathing rates", { exact: true })

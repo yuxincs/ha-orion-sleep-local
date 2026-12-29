@@ -2,6 +2,7 @@
 
 DOMAIN = "orion_sleep_local"
 CONF_SERIAL = "serial"
+CONF_SWAP_SLEEP_SENSORS = "swap_sleep_sensors"
 DEFAULT_PORT = 1884
 DISCOVERY_TOPIC = "orion/+/out"
 SIDES = ("left", "right")

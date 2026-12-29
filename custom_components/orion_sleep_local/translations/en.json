@@ -54,6 +54,19 @@
       "unique_id_mismatch": "The new connection belongs to a different bed."
     }
   },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Sleep sensors",
+        "data": {
+          "swap_sleep_sensors": "Swap sleep sensors"
+        },
+        "data_description": {
+          "swap_sleep_sensors": "If the wrong pillow shows occupied, switch left and right occupancy, heart rate and breathing rate. Temperature controls and curves stay in place."
+        }
+      }
+    }
+  },
   "entity": {
     "climate": {
       "left": { "name": "Left side" },
