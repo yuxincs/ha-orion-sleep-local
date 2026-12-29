@@ -1,0 +1,6 @@
+user homeassistant
+topic read orion/+/out
+topic write orion/+/in
+
+# Default birth and last will topic for Home Assistant's MQTT integration.
+topic write homeassistant/status

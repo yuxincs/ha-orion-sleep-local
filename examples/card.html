@@ -1,0 +1,362 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Orion Sleep · Card simulation</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        font:
+          14px -apple-system,
+          BlinkMacSystemFont,
+          "Segoe UI",
+          sans-serif;
+        background: #080a11;
+        color: #f2f3fa;
+      }
+      body {
+        display: grid;
+        min-height: 100dvh;
+        margin: 0;
+        place-items: center;
+      }
+      main {
+        width: min(410px, 100% - 24px);
+        padding: 18px 0;
+      }
+      aside {
+        display: grid;
+        grid-template-columns: 1fr auto;
+        align-items: center;
+        gap: 8px;
+        color: #aab1c4;
+        margin: 18px 2px 0;
+        font-size: 13px;
+      }
+      select,
+      dialog,
+      button {
+        font: inherit;
+        color: inherit;
+        background: #141725;
+        border: 1px solid #2b2d40;
+        padding: 7px 10px;
+        border-radius: 12px;
+      }
+      button,
+      select,
+      input {
+        cursor: pointer;
+      }
+      dialog {
+        width: min(80%, 310px);
+        padding: 20px;
+      }
+      dialog::backdrop {
+        background: #0008;
+      }
+      h2 {
+        font-weight: 500;
+        margin: 0;
+        font-size: 18px;
+      }
+      form,
+      label {
+        display: flex;
+        gap: 12px;
+        align-items: center;
+        justify-content: space-between;
+        margin-top: 14px;
+      }
+      form {
+        justify-content: flex-end;
+      }
+      input {
+        accent-color: #bcc4ff;
+      }
+      #demo-time {
+        color: #d9deef;
+        white-space: nowrap;
+        font-variant-numeric: tabular-nums;
+      }
+      button:disabled {
+        opacity: 0.5;
+        cursor: default;
+      }
+    </style>
+    <script src="../custom_components/orion_sleep_local/frontend/orion-sleep-card.js"></script>
+  </head>
+  <body>
+    <main>
+      <orion-sleep-card></orion-sleep-card>
+      <aside>
+        <span
+          >Simulation · <time id="demo-time" aria-live="polite"></time
+        ></span>
+        <button id="next-change">Next change</button>
+        <select aria-label="Scenario" id="scenario">
+          <option value="occupied">Both in bed</option>
+          <option value="left">Left in bed</option>
+          <option value="right">Right in bed</option>
+          <option value="empty">Empty bed</option>
+          <option value="sensor">Left sensor offline</option>
+          <option value="new">No curves yet</option>
+          <option value="idle">At target</option>
+          <option value="single">One side off</option>
+          <option value="starting">Starting</option>
+          <option value="fault">Safety fault</option>
+          <option value="offline">Offline</option>
+        </select>
+        <select aria-label="Temperature unit" id="unit">
+          <option>°F</option>
+          <option>°C</option>
+        </select>
+      </aside>
+    </main>
+    <dialog>
+      <h2></h2>
+      <p></p>
+      <div hidden>
+        <label
+          >Brightness <input id="dimmer" type="range" min="0" max="255"
+        /></label>
+        <label>Color <input id="rgb" type="color" /></label>
+      </div>
+      <form method="dialog"><button>Done</button></form>
+    </dialog>
+    <script>
+      // This page has no broker or Home Assistant connection. All states are synthetic.
+      const card = document.querySelector("orion-sleep-card");
+      const scenario = document.querySelector("#scenario");
+      const unit = document.querySelector("#unit");
+      const dialog = document.querySelector("dialog");
+      const dimmer = document.querySelector("#dimmer");
+      const rgb = document.querySelector("#rgb");
+      const device = "demo";
+      const entities = {};
+      const ids = {};
+      const calls = [];
+      let hass;
+      function add(domain, key, state, attributes = {}) {
+        const entity_id = domain + ".demo_" + key;
+        ids[key] = entity_id;
+        entities[entity_id] = {
+          entity_id,
+          translation_key: key,
+          device_id: device,
+          platform: "orion_sleep_local",
+        };
+        hass.states[entity_id] = { entity_id, state, attributes };
+      }
+      function update(key, state, attributes = {}) {
+        const id = ids[key];
+        const prior = hass.states[id];
+        hass = {
+          ...hass,
+          states: {
+            ...hass.states,
+            [id]: {
+              ...prior,
+              state,
+              attributes: { ...prior.attributes, ...attributes },
+            },
+          },
+        };
+        card.hass = hass;
+      }
+      async function simulate(domain, service, data = {}, target = {}) {
+        if (!data.entity_id) data = { ...data, entity_id: target.entity_id };
+        calls.push({ domain, service, data });
+        const key = hass.entities[data.entity_id].translation_key;
+        if (key.endsWith("_follow_curve")) {
+          return demoCurves.command(key.split("_")[0], service, data);
+        }
+        if (
+          domain === "climate" &&
+          service === "turn_on" &&
+          hass.states[ids.system].state === "SYSTEM_OFF"
+        ) {
+          update("system", "SYSTEM_ON");
+        }
+        if (service === "press") {
+          for (const side of ["left", "right"]) {
+            update(side, "off");
+            demoCurves.manual(side, "turn_off");
+          }
+        } else if (service === "set_temperature") {
+          update(key, "heat_cool", { temperature: data.temperature });
+        } else {
+          update(
+            key,
+            service === "turn_off"
+              ? "off"
+              : domain === "climate"
+                ? "heat_cool"
+                : "on",
+          );
+        }
+        if (domain === "climate") demoCurves.manual(key, service);
+      }
+      function limits() {
+        return {
+          min_temp: unit.value === "°F" ? 50 : 10,
+          max_temp: unit.value === "°F" ? 113 : 45,
+          target_temp_step: 0.5,
+        };
+      }
+      function reset() {
+        const fahrenheit = unit.value === "°F";
+        const empty = scenario.value === "empty";
+        const single = scenario.value === "single";
+        hass = {
+          states: {},
+          entities,
+          connected: true,
+          config: {
+            unit_system: { temperature: unit.value },
+            time_zone: "UTC",
+          },
+          devices: { demo: { area_id: "room" } },
+          areas: { room: { name: "Bedroom" } },
+          callService: simulate,
+        };
+        for (const side of ["left", "right"]) {
+          const left = side === "left";
+          const powered = !empty && (!single || left);
+          const missing = scenario.value === "sensor" && left;
+          const occupied =
+            !empty &&
+            !missing &&
+            (!["left", "right"].includes(scenario.value) ||
+              scenario.value === side);
+          const temperature = fahrenheit ? (left ? 68 : 78) : left ? 20 : 25.5;
+          const current_temperature =
+            scenario.value === "idle"
+              ? temperature
+              : fahrenheit
+                ? left
+                  ? 72
+                  : 74
+                : left
+                  ? 22.2
+                  : 23.3;
+          add("climate", side, powered ? "heat_cool" : "off", {
+            ...limits(),
+            temperature,
+            current_temperature,
+          });
+          add("sensor", side + "_temperature", String(current_temperature));
+          add(
+            "binary_sensor",
+            side + "_occupancy",
+            missing ? "unavailable" : occupied ? "on" : "off",
+          );
+          add(
+            "sensor",
+            side + "_heart",
+            occupied ? (left ? "58" : "64") : "unknown",
+          );
+          add(
+            "sensor",
+            side + "_breathing",
+            occupied ? (left ? "14" : "16") : "unknown",
+          );
+        }
+        add(
+          "binary_sensor",
+          "safety_problem",
+          scenario.value === "fault" ? "on" : "off",
+        );
+        add("binary_sensor", "fault", "off");
+        add("binary_sensor", "check_water", "off");
+        add("sensor", "humidity", "46.3");
+        add(
+          "sensor",
+          "system",
+          empty
+            ? "SYSTEM_OFF"
+            : scenario.value === "starting"
+              ? "PENDING_ON"
+              : "SYSTEM_ON",
+        );
+        add("switch", "quiet_mode", "on");
+        add("light", "hub_light", "on", {
+          brightness: 160,
+          rgb_color: [255, 211, 150],
+        });
+        add("button", "turn_off_both", "unknown");
+        if (scenario.value === "offline") {
+          for (const entry of Object.values(hass.states))
+            entry.state = "unavailable";
+        }
+        demoCurves.reset();
+      }
+      card.setConfig({
+        type: "custom:orion-sleep-card",
+        device_id: device,
+        left_name: "Alex",
+        right_name: "Sam",
+      });
+      scenario.onchange = reset;
+      // Changing display units keeps saved curves, holds and the demo clock.
+      unit.onchange = () => {
+        const convert = (value, scale) =>
+          unit.value === "°F"
+            ? Math.round(value * 1.8 + 32)
+            : Math.round(((value - 32) * scale) / 1.8) / scale;
+        hass = {
+          ...hass,
+          config: { ...hass.config, unit_system: { temperature: unit.value } },
+          states: { ...hass.states },
+        };
+        for (const side of ["left", "right"]) {
+          const { state, attributes } = hass.states[ids[side]];
+          const current_temperature = convert(
+            attributes.current_temperature,
+            10,
+          );
+          add("climate", side, state, {
+            ...attributes,
+            ...limits(),
+            temperature: convert(attributes.temperature, 2),
+            current_temperature,
+          });
+          if (state !== "unavailable")
+            add("sensor", side + "_temperature", String(current_temperature));
+        }
+        card.hass = hass;
+      };
+      card.addEventListener("hass-more-info", ({ detail: { entityId } }) => {
+        const key = hass.entities[entityId].translation_key;
+        const entry = hass.states[entityId];
+        const light = key === "hub_light";
+        dialog.querySelector("h2").textContent = light
+          ? "Hub light"
+          : "Entity details";
+        dialog.querySelector("p").textContent = light
+          ? "Simulated light controls"
+          : "Home Assistant opens the entity panel for " + entityId + ".";
+        dialog.querySelector("div").hidden = !light;
+        if (light) {
+          dimmer.value = entry.attributes.brightness;
+          rgb.value =
+            "#" +
+            entry.attributes.rgb_color
+              .map((v) => v.toString(16).padStart(2, "0"))
+              .join("");
+        }
+        dialog.showModal();
+      });
+      dimmer.oninput = rgb.oninput = () =>
+        update("hub_light", Number(dimmer.value) > 0 ? "on" : "off", {
+          brightness: Number(dimmer.value),
+          rgb_color: rgb.value
+            .slice(1)
+            .match(/../g)
+            .map((pair) => parseInt(pair, 16)),
+        });
+    </script>
+    <script src="curve.js"></script>
+  </body>
+</html>

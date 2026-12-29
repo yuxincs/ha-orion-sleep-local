@@ -1,0 +1,189 @@
+import { readFileSync } from "node:fs";
+import { chromium, expect } from "@playwright/test";
+
+const url = new URL(process.argv[2]);
+if (url.protocol !== "http:" || url.hostname !== "127.0.0.1") {
+  throw new Error("Only the simulated loopback dashboard is supported.");
+}
+
+const browser = await chromium.launch();
+try {
+  const page = await browser.newPage({
+    viewport: { width: 430, height: 840 },
+    locale: "en-US",
+    reducedMotion: "no-preference",
+    serviceWorkers: "block",
+  });
+  page.setDefaultTimeout(15000);
+  const moduleLog = [];
+  page.on("pageerror", (err) => moduleLog.push(err.message.slice(0, 250)));
+  page.on("console", (event) => {
+    if (event.text().includes("orion-sleep-card.js"))
+      moduleLog.push(event.text().slice(0, 250));
+  });
+  page.on("framenavigated", (frame) => {
+    if (frame === page.mainFrame())
+      moduleLog.push(new URL(frame.url()).pathname);
+  });
+  page.on("response", (response) => {
+    if (response.url().includes("orion-sleep-card.js"))
+      moduleLog.push([
+        response.status(),
+        response.headers()["content-type"],
+        response.headers()["content-length"],
+      ]);
+  });
+  page.on("requestfailed", (request) => {
+    if (request.url().includes("orion-sleep-card.js"))
+      moduleLog.push(request.failure()?.errorText);
+  });
+  await page.route(
+    (request) => request.origin !== url.origin,
+    (route) => route.abort(),
+  );
+  await page.routeWebSocket(
+    (request) => request.host !== url.host,
+    (socket) => socket.close(),
+  );
+
+  await page.goto(url.href);
+  await page.locator("input[type=text]").first().fill("tester");
+  const password = page.locator("input[type=password]").first();
+  await password.fill(readFileSync(0, "utf8"));
+  await password.press("Enter");
+
+  const card = page.locator("orion-sleep-card").first();
+  const control = (name) => card.getByRole("button", { name, exact: true });
+  try {
+    await page.waitForFunction(
+      () => Boolean(customElements.get("orion-sleep-card")),
+      undefined,
+      { timeout: 20000 },
+    );
+    await expect(card.getByRole("heading", { name: "Bedroom" })).toBeVisible({
+      timeout: 15000,
+    });
+  } catch (error) {
+    const errors = await page
+      .locator("hui-error-card")
+      .evaluateAll((cards) =>
+        cards.map((item) => item._config?.message ?? item._config?.error),
+      );
+    const registered = await page.evaluate(() =>
+      Boolean(customElements.get("orion-sleep-card")),
+    );
+    console.error("Orion card startup failed", {
+      registered,
+      errors,
+      moduleLog,
+    });
+    throw error;
+  }
+
+  const target = card.locator("[data-side=left] .target");
+  const leftPad = card.locator("[data-pad=left]");
+  const leftPillow = card.locator('svg.bed [data-pillow="left"]');
+  const rightPillow = card.locator('svg.bed [data-pillow="right"]');
+  const flow = leftPad.locator(".flow");
+  await expect(leftPad).toHaveAttribute("data-tone", "warm");
+  await expect(card.locator("[data-pad=right] .flow")).toBeHidden();
+  await expect(flow).toBeVisible();
+  await expect(leftPillow).toHaveAttribute("data-occupancy", "occupied", {
+    timeout: 9000,
+  });
+  await expect(rightPillow).toHaveAttribute("data-occupancy", "unknown");
+  const raise = control("Raise Left temperature");
+  await expect(target).toHaveText("22°C");
+  await raise.click();
+  await expect(target).toHaveText("22.5°C");
+  await expect(target).toHaveAttribute("aria-busy", "false");
+  await expect(raise).toBeEnabled();
+  await expect(target).toHaveText("22.5°C");
+  await expect(rightPillow).toHaveAttribute("data-occupancy", "empty");
+
+  // Edit the locally stored plan, then re-open it via HA state, not the draft.
+  const editor = card.getByRole("dialog", { name: "Temperature curve" });
+  const follow = editor.getByRole("switch", { name: "Follow curve" });
+  await control("Left temperature curve").click();
+  await editor.getByLabel("Early night time").fill("00:45");
+  await control("Lower Early night temperature").click();
+  await control("Gradual").click();
+  await control("Save curve").click();
+  await expect(follow).toHaveAttribute("aria-checked", "false");
+  await expect(control("Left temperature curve")).toHaveAttribute(
+    "aria-description",
+    "Curve off",
+  );
+  await control("Close curve editor").click();
+  await control("Left temperature curve").click();
+  await expect(editor.getByLabel("Early night time")).toHaveValue("00:45");
+  await expect(
+    editor.getByRole("spinbutton", {
+      name: "Early night temperature",
+      exact: true,
+    }),
+  ).toHaveValue("22");
+  await expect(control("Gradual")).toHaveAttribute("aria-pressed", "true");
+  await control("Right").click();
+  await control("Curve options").click();
+  await control("Copy from Left").click();
+  await control("Save curve").click();
+  await expect(follow).toBeVisible();
+  await follow.click();
+  await expect(follow).toHaveAttribute("aria-checked", "true");
+  await expect(editor.getByText("Waiting for power")).toBeVisible();
+  await follow.click();
+  await expect(follow).toHaveAttribute("aria-checked", "false");
+  await control("Close curve editor").click();
+  await expect(target).toHaveText("22.5°C");
+
+  await expect(target).toHaveAttribute("aria-pressed", "true");
+  await target.click();
+  await expect(target).toHaveAttribute("aria-pressed", "false");
+  await expect(target).toHaveText("22.5°C");
+  await expect(flow).toBeHidden();
+  await target.click();
+  await expect(target).toHaveAttribute("aria-pressed", "true");
+  await expect(target).toHaveText("22.5°C");
+  await expect(flow).toBeVisible();
+
+  const quiet = control("Quiet mode");
+  const dialog = page.getByRole("dialog").first();
+  await expect(quiet).toBeHidden();
+  await control("Bed details").click();
+  await control("Left climate controls").click();
+  await expect(dialog).toBeVisible();
+  await expect(page.locator("more-info-climate")).toBeAttached();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await quiet.click();
+  await expect(quiet).toHaveAttribute("aria-pressed", "true");
+  await control("Turn off both sides").click();
+  await expect(target).toHaveAttribute("aria-pressed", "false");
+  await expect(flow).toBeHidden();
+  await expect(leftPillow).toHaveAttribute("data-occupancy", "occupied");
+  await expect(rightPillow).toHaveAttribute("data-occupancy", "empty");
+  await control("Hub light, color and brightness").click();
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  const button = (name) => page.getByRole("button", { name, exact: true });
+  const vitals = page
+    .getByText("Show heart and breathing rates", { exact: true })
+    .first();
+  await button("Open dashboard menu").click();
+  await page.getByText("Edit dashboard", { exact: true }).first().click();
+  await button("Edit").click();
+  await expect(vitals).toBeVisible();
+  await button("Cancel").click();
+
+  await button("Add card").click();
+  await page.getByRole("tab", { name: "By card", exact: true }).click();
+  await page.getByPlaceholder("Search cards").fill("Orion");
+  await page
+    .locator('.overlay:has(+ .card-header:text-is("Orion Sleep"))')
+    .click();
+  await expect(vitals).toBeVisible();
+} finally {
+  await browser.close();
+}

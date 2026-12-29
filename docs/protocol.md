@@ -1,0 +1,79 @@
+# Orion Sleep local MQTT protocol notes
+
+Orion publishes an [HTTPS API](https://docs.orionsleep.com/api) and an [API and MCP documentation index](https://docs.orionsleep.com/llms.txt). I found no manufacturer specification for local MQTT. The wire details below combine public community documentation, a read-only check on one hub, and the behavior implemented here.
+
+## Evidence
+
+| Source | What it establishes |
+| --- | --- |
+| Local observation on 2.6.3 | A hub connected to a plaintext MQTT listener on 1883 after a local DNS override. Six consecutive JSON reports had matching serials and arrived about 0.53 seconds apart. The parser recognized the two zones, sensor arrays, hub state, lighting, fan mode, humidity, water, firmware, uptime, faults and signal fields. |
+| [Community command notes](https://www.reddit.com/r/Orion_Sleep/comments/1va4pe0/comment/p1kxqeu/) and [sensor layout](https://www.reddit.com/r/Orion_Sleep/comments/1va4pe0/comment/phz4axj/) | Topic names, command syntax and sleep-array offsets. Some listed operations are unverified. |
+| [tdickman’s hardware test](https://github.com/tdickman/orion-sleep-local-mqtt-home-assistant/blob/main/docs/live-test-report.md) and [sensor investigation](https://github.com/tdickman/orion-sleep-local-mqtt-home-assistant/blob/main/docs/sensor-investigation.md) | Observed command responses and limitations on 2.6.2. The temperature test used 19 and 19.5 °C. |
+| [Ember & Tide cutover](https://github.com/ncbudd/ember-tide/blob/main/docs/bed-cutover.md) and [local driver](https://github.com/ncbudd/ember-tide/blob/main/core/embertide/drivers/orion_mqtt.py) | Broker separation, idle frames, sensor cross-talk and malformed JSON handling. |
+
+This project tested writes **only in simulation**. The local 2.6.3 observation did not test commands, the physical side assignment, or the connection to Orion’s own servers. No personal frames are included here.
+
+## Messages
+
+| Topic | Sender | Payload |
+| --- | --- | --- |
+| `orion/<serial>/out` | Hub | JSON status report |
+| `orion/<serial>/in` | Home Assistant | One UTF-8 command, QoS 1, retain disabled |
+
+Discovery listens to `orion/+/out` unless a serial is given. Runtime subscriptions name one bed. A report must have `type = status`, a matching serial in the topic and body, and a recognized zone, temperature or sensor field. Short online announcements and retained messages do not establish availability.
+
+The parser limits input to 64 KiB. If decoding fails, it handles bare `nan` or `inf` values and broken sensor version strings observed on earlier firmware. It ignores other unparseable reports.
+
+### Status fields
+
+| Field | Interpretation |
+| --- | --- |
+| `tec.left`, `tec.right` | `control_enabled` and `setpoint` in °C. Mode numbers are left uninterpreted. |
+| `temps.ib_left`, `temps.ib_right` | Measured pad temperature. Boot-time zeros are unavailable. |
+| `system_state`, `uptime_ms`, `fw.version` | Reported hub state, restart detection and device firmware. |
+| `fans.quiet_mode` | Quiet mode flag. |
+| `led.idle_r`, `idle_g`, `idle_b`, `led_brightness` | Requested RGB channels, 0–255, and separate dimmer percentage. |
+| `ambient.humidity_filtered`, `wifi.rssi` | Relative humidity and Wi-Fi signal strength in dBm. |
+| `errors`, `ptc_ok`, `ltec_ok`, `rtec_ok`, `safetyOk` | Hub-reported fault and safety indications. |
+| `water.reservoir`, `ctank_left`, `ctank_right` | A numeric switch value other than 1 prompts a water check. The meaning of individual abnormal values is uncertain. |
+| `sensors.sensor1`, `sensors.sensor2` | Left and right sleep sensor byte arrays. |
+
+### Bedding animation
+
+The hub reports the target, measured temperature and whether each side is enabled. Numeric TEC modes have no verified mapping to active heating or cooling. For example, [a firmware 2.6.2 report](https://github.com/ncbudd/ember-tide/blob/33421e1201e739fa88331772236637142ded0411/core/tests/fixtures/orion_fw262_frames.json#L5) shows mode `2` with both sides off. The integration leaves Home Assistant’s `hvac_action` unset.
+
+The card estimates demand only when the hub reports `SYSTEM_ON`, that side is enabled and no hub or safety fault is active. A confirmed target at least 0.5 °C above the measured pad temperature gives a warm wave. A target that far below gives a cool wave. With whole-degree Fahrenheit readings, the first visible difference is 1 °F. A draft temperature or pending command cannot change the direction. The wave stops near the target and when readings become unavailable.
+
+If a climate entity supplies `hvac_action`, only explicit `heating` or `cooling` animates its side. The effect runs locally in the browser without polling or issuing commands.
+
+### Sleep readings
+
+All offsets are zero-based. Byte 3 equal to `0x13` marks a live report. Zero marks an idle block. Bytes 11–14 form an opaque clock, 15 is heart rate, 16 is breathing rate, and 17 is the status. Both 0 and 255 are invalid rate readings.
+
+| Status | Treatment |
+| --- | --- |
+| 0, 4, 6, 7 | Occupancy candidate, including movement |
+| 2 | Occupancy candidate, breathing rate unknown |
+| 3 | Occupancy candidate, heart rate unknown |
+| 5 | Clear immediately |
+| 1, 255, other codes | Unknown, reset detection |
+
+The integration requires a clock change after startup and three seconds of sustained occupancy before showing presence and vitals. Interleaved idle blocks hold the preceding report for up to ten seconds. An unchanged clock expires after 15 seconds even if MQTT reports keep arriving.
+
+When a newly detected side exactly matches the two valid rates of an established side, the integration withholds the second reading until the signals diverge. On simultaneous detection there is no reliable way to choose a side. Each reading identifies the sensor location.
+
+## Implemented commands
+
+| Operation | Command | Evidence required in a fresh report |
+| --- | --- | --- |
+| Set one side | `SET LEFT <°C>` or `SET RIGHT <°C>` | Side enabled, target matches |
+| Set both | `SET BOTH <left °C> <right °C>` | Both enabled and both targets match together |
+| Start after a confirmed target | `SYSTEM ON` | Hub reports `PENDING_ON` or `SYSTEM_ON` with matching target |
+| Disable control | `CLEAR LEFT`, `CLEAR RIGHT` or `CLEAR BOTH` | Named controls disabled |
+| Quiet mode | `FAN QUIET ON` or `FAN QUIET OFF` | Quiet mode matches |
+| Color | `IB RGB <r> <g> <b>` | Requested idle RGB matches |
+| Brightness | `IB DIMMER <percent>` | Percentage matches |
+
+Targets are rounded to two decimal places and validated against the [published Celsius range](https://docs.orionsleep.com/api/devices). The integration sends `SYSTEM ON` only when a new target has been confirmed and the system is still off. Pending startup means the request was accepted. Heating or cooling may take longer.
+
+Requests for one bed run in sequence. Each publish has a five-second timeout followed by up to 15 seconds for confirmation. A broker acknowledgement or echoed command alone cannot confirm the new state. A disconnect or falling uptime invalidates outstanding requests. The integration does not replay commands, restore targets on reboot, or expose arbitrary commands, firmware, Wi-Fi, or low-level actuator operations.

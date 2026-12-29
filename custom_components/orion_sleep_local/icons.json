@@ -1,0 +1,35 @@
+{
+  "entity": {
+    "sensor": {
+      "left_heart": { "default": "mdi:heart-pulse" },
+      "right_heart": { "default": "mdi:heart-pulse" },
+      "left_breathing": { "default": "mdi:lungs" },
+      "right_breathing": { "default": "mdi:lungs" },
+      "left_curve_phase": { "default": "mdi:weather-night" },
+      "right_curve_phase": { "default": "mdi:weather-night" },
+      "left_curve_next": { "default": "mdi:clock-outline" },
+      "right_curve_next": { "default": "mdi:clock-outline" },
+      "system": { "default": "mdi:bed" }
+    },
+    "binary_sensor": {
+      "left_occupancy": { "default": "mdi:bed-empty", "state": { "on": "mdi:bed" } },
+      "right_occupancy": { "default": "mdi:bed-empty", "state": { "on": "mdi:bed" } },
+      "check_water": { "default": "mdi:water", "state": { "on": "mdi:water-alert" } }
+    },
+    "switch": {
+      "left_follow_curve": { "default": "mdi:chart-line" },
+      "right_follow_curve": { "default": "mdi:chart-line" },
+      "quiet_mode": { "default": "mdi:fan", "state": { "on": "mdi:fan-speed-1" } }
+    },
+    "button": {
+      "turn_off_both": { "default": "mdi:power" }
+    }
+  },
+  "services": {
+    "save_curve": { "service": "mdi:content-save" },
+    "hold_curve": { "service": "mdi:pause" },
+    "resume_curve": { "service": "mdi:play" },
+    "skip_tonight": { "service": "mdi:skip-next" },
+    "set_temperatures": { "service": "mdi:thermometer" }
+  }
+}

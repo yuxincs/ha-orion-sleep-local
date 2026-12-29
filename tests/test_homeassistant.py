@@ -1,0 +1,438 @@
+"""Drive Home Assistant platform entities with a simulated bed and a mock broker."""
+
+import asyncio
+import json
+from datetime import timedelta
+from unittest.mock import patch
+
+import pytest
+from homeassistant.components import mqtt
+from homeassistant.const import STATE_UNAVAILABLE
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
+from pytest_homeassistant_custom_component.common import (
+    MockConfigEntry,
+    async_fire_mqtt_message,
+    async_fire_time_changed,
+)
+
+from custom_components.orion_sleep_local.const import DOMAIN
+from custom_components.orion_sleep_local.diagnostics import (
+    async_get_config_entry_diagnostics,
+)
+
+SERIAL = "SIMULATED_HUB"
+IN = f"orion/{SERIAL}/in"
+OUT = f"orion/{SERIAL}/out"
+
+
+def sensor(tick: int, status: int) -> list[int]:
+    header = [4, 5, 20, 19, 0, 0, 14, 0, 1, 1, 0]
+    return header + [tick, 0, 0, 0, 68, 15, status] + [0] * 6
+
+
+class Hub:
+    """An in-memory device which only talks to pytest's mock MQTT component."""
+
+    def __init__(self, hass: HomeAssistant):
+        self.hass = hass
+        self.entry = MockConfigEntry(
+            domain=DOMAIN, unique_id=SERIAL, title="Test bed", data={"serial": SERIAL}
+        )
+        self.commands = []
+        self.auto_respond = True
+        self.command_received = asyncio.Event()
+        self.raw = {
+            "type": "status",
+            "serial": SERIAL,
+            "fw": {"version": "2.6.3"},
+            "system_state": "SYSTEM_ON",
+            "tec": {
+                "left": {"control_enabled": True, "setpoint": 22},
+                "right": {"control_enabled": False, "setpoint": 24},
+            },
+            "temps": {"ib_left": 21.5, "ib_right": 23},
+            "fans": {"quiet_mode": False},
+            "ambient": {"humidity_filtered": 44.5},
+            "wifi": {"rssi": -42, "ssid": "private"},
+            "sensors": {"sensor1": sensor(0, 0), "sensor2": sensor(0, 5)},
+            "led": {"idle_r": 255, "idle_g": 128, "idle_b": 16, "led_brightness": 20},
+            "water": {"reservoir": 1, "ctank_left": 1, "ctank_right": 1},
+            "errors": {"FAN": 0},
+            "safetyOk": "true",
+            "uptime_ms": 100000,
+        }
+
+    def entity(self, platform, key):
+        entity_id = er.async_get(self.hass).async_get_entity_id(
+            platform, DOMAIN, f"{SERIAL}_{key}"
+        )
+        assert entity_id
+        return entity_id
+
+    def state(self, platform, key):
+        state = self.hass.states.get(self.entity(platform, key))
+        assert state is not None
+        return state
+
+    async def call(self, platform, key, action, **kwargs):
+        await self.hass.services.async_call(
+            platform,
+            action,
+            {"entity_id": self.entity(platform, key), **kwargs},
+            blocking=True,
+        )
+
+    def push(self, *, retain=False):
+        async_fire_mqtt_message(
+            self.hass, OUT, json.dumps(self.raw), qos=1, retain=retain
+        )
+
+    @callback
+    def respond(self, message):
+        self.commands.append(message.payload)
+        self.command_received.set()
+        if not self.auto_respond:
+            return
+        tec = self.raw["tec"]
+        match message.payload.split():
+            case ["SET", side, *values]:
+                sides = ["left", "right"] if side == "BOTH" else [side.lower()]
+                for key, value in zip(sides, values, strict=True):
+                    tec[key].update(control_enabled=True, setpoint=float(value))
+            case ["CLEAR", side]:
+                for key, values in tec.items():
+                    if side in ("BOTH", key.upper()):
+                        values["control_enabled"] = False
+            case ["SYSTEM", "ON"]:
+                self.raw["system_state"] = "PENDING_ON"
+            case ["FAN", "QUIET", mode]:
+                self.raw["fans"]["quiet_mode"] = mode == "ON"
+            case ["IB", "DIMMER", value]:
+                self.raw["led"]["led_brightness"] = int(value)
+            case ["IB", "RGB", *channels]:
+                for channel, value in zip("rgb", channels, strict=True):
+                    self.raw["led"]["idle_" + channel] = int(value)
+            case _:
+                pytest.fail(f"Unexpected command {message.payload}")
+        self.push()
+
+
+@pytest.fixture
+async def hub(hass, mqtt_mock):
+    bed = Hub(hass)
+    bed.entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(bed.entry.entry_id)
+    unsubscribe = await mqtt.async_subscribe(hass, IN, bed.respond, qos=1)
+    await hass.async_block_till_done()
+    try:
+        yield bed
+    finally:
+        unsubscribe()
+        await hass.config_entries.async_unload(bed.entry.entry_id)
+
+
+async def test_card_entity_discovery(hass, hub):
+    """The frontend can group both zones and identify every control and reading."""
+    device = dr.async_get(hass).async_get_device_by_identifier(
+        (DOMAIN, SERIAL), hub.entry.entry_id
+    )
+    registry = er.async_get(hass)
+    keys_by_platform = {
+        "climate": ("left", "right"),
+        "sensor": (
+            "left_temperature",
+            "left_heart",
+            "left_breathing",
+            "right_temperature",
+            "right_heart",
+            "right_breathing",
+            "humidity",
+            "system",
+        ),
+        "binary_sensor": (
+            "left_occupancy",
+            "right_occupancy",
+            "fault",
+            "safety_problem",
+            "check_water",
+        ),
+        "switch": ("quiet_mode",),
+        "light": ("hub_light",),
+        "button": ("turn_off_both",),
+    }
+    for platform, keys in keys_by_platform.items():
+        for key in keys:
+            entity_id = hub.entity(platform, key)
+            # These are the actual config/entity_registry/list_for_display records.
+            display = json.loads(registry.async_get(entity_id).display_json_repr)
+            assert display["ei"] == entity_id
+            assert display["pl"] == DOMAIN
+            assert display["di"] == device.id
+            assert display["tk"] == key
+
+
+async def test_live_entities_and_diagnostics(hass, hub, freezer):
+    assert hub.state("climate", "left").state == STATE_UNAVAILABLE
+    hub.push(retain=True)
+    async_fire_mqtt_message(hass, OUT, "bad json")
+    async_fire_mqtt_message(hass, OUT, json.dumps(dict(hub.raw, serial="OTHER")))
+    assert hub.state("climate", "left").state == STATE_UNAVAILABLE
+    hub.push()
+    await hass.async_block_till_done()
+    assert hub.state("climate", "left").state == "heat_cool"
+    assert hub.state("climate", "right").state == "off"
+    assert hub.state("sensor", "left_temperature").state == "21.5"
+    assert (
+        hub.state("sensor", "left_temperature").attributes["friendly_name"]
+        == "Test bed Left pad temperature"
+    )
+    assert hub.state("sensor", "humidity").state == "44.5"
+    assert hub.state("sensor", "system").state == "SYSTEM_ON"
+    assert hub.state("light", "hub_light").attributes["brightness"] == 51
+    assert hub.state("switch", "quiet_mode").state == "off"
+    for key in ("fault", "safety_problem", "check_water"):
+        assert hub.state("binary_sensor", key).state == "off"
+    device = dr.async_get(hass).async_get_device_by_identifier(
+        (DOMAIN, SERIAL), hub.entry.entry_id
+    )
+    assert device.serial_number == SERIAL and device.sw_version == "2.6.3"
+    assert hub.state("binary_sensor", "left_occupancy").state == STATE_UNAVAILABLE
+    for tick in (1, 2, 3):
+        freezer.tick(timedelta(seconds=1))
+        hub.raw["sensors"] = {"sensor1": sensor(tick, 0), "sensor2": sensor(tick, 5)}
+        hub.push()
+        await hass.async_block_till_done()
+    assert hub.state("binary_sensor", "left_occupancy").state == "on"
+    assert hub.state("binary_sensor", "right_occupancy").state == "off"
+    assert hub.state("sensor", "left_heart").state == "68"
+    assert hub.state("sensor", "left_breathing").state == "15"
+    assert hub.state("sensor", "right_breathing").state == "unknown"
+    assert not hub.commands
+    assert await async_get_config_entry_diagnostics(hass, hub.entry) == {
+        "connection": "shared",
+        "online": True,
+        "firmware": "2.6.3",
+        "system": "SYSTEM_ON",
+        "fault": False,
+        "safety_ok": True,
+        "check_water": False,
+    }
+    freezer.tick(timedelta(seconds=16))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hub.state("sensor", "left_heart").state == STATE_UNAVAILABLE
+    assert hub.state("climate", "left").state == "heat_cool"
+    freezer.tick(timedelta(seconds=5))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hub.state("climate", "left").state == STATE_UNAVAILABLE
+    hub.push()
+    await hass.async_block_till_done()
+    assert hub.state("climate", "left").state == "heat_cool"
+    assert hub.state("sensor", "left_heart").state == STATE_UNAVAILABLE
+
+
+async def test_climate_and_both_sides(hass, hub, mqtt_mock):
+    hub.raw["system_state"] = "SYSTEM_OFF"
+    hub.push()
+    await hass.async_block_till_done()
+    await hub.call("climate", "right", "set_temperature", temperature=25.125)
+    assert hub.commands == ["SET RIGHT 25.12", "SYSTEM ON"]
+    assert hub.state("climate", "right").attributes["temperature"] == 25.1
+    await hub.call("climate", "left", "turn_off")
+    await hub.call("climate", "left", "turn_on")
+    assert hub.commands[-2:] == ["CLEAR LEFT", "SET LEFT 22"]
+    device = dr.async_get(hass).async_get_device_by_identifier(
+        (DOMAIN, SERIAL), hub.entry.entry_id
+    )
+    await hass.services.async_call(
+        DOMAIN,
+        "set_temperatures",
+        {"device_id": device.id, "left": 20.5, "right": 23},
+        blocking=True,
+    )
+    assert hub.commands[-1] == "SET BOTH 20.5 23"
+    await hass.services.async_call(
+        DOMAIN, "set_temperatures", {"device_id": device.id, "left": 19}, blocking=True
+    )
+    assert hub.commands[-1] == "SET BOTH 19 19"
+    await hub.call("button", "turn_off_both", "press")
+    assert hub.commands[-1] == "CLEAR BOTH"
+    assert all(hub.state("climate", side).state == "off" for side in ("left", "right"))
+    for call in mqtt_mock.async_publish.call_args_list:
+        assert call.args[0] == IN and call.args[2:] == (1, False)
+
+
+async def test_quiet_and_light(hass, hub):
+    hub.push()
+    await hass.async_block_till_done()
+    await hub.call("switch", "quiet_mode", "turn_on")
+    assert hub.state("switch", "quiet_mode").state == "on"
+    await hub.call("switch", "quiet_mode", "turn_off")
+    await hub.call(
+        "light", "hub_light", "turn_on", brightness=128, rgb_color=[10, 20, 240]
+    )
+    assert hub.state("light", "hub_light").attributes["rgb_color"] == (10, 20, 240)
+    assert hub.state("light", "hub_light").attributes["brightness"] == 128
+    await hub.call("light", "hub_light", "turn_off")
+    assert hub.state("light", "hub_light").state == "off"
+    await hub.call("light", "hub_light", "turn_on")
+    assert hub.commands == [
+        "FAN QUIET ON",
+        "FAN QUIET OFF",
+        "IB RGB 10 20 240",
+        "IB DIMMER 50",
+        "IB DIMMER 0",
+        "IB DIMMER 100",
+    ]
+
+
+async def test_bad_targets_and_faults(hass, hub):
+    hub.raw["tec"]["right"]["setpoint"] = 0
+    hub.push()
+    await hass.async_block_till_done()
+    with pytest.raises(ServiceValidationError):
+        await hub.call("climate", "right", "turn_on")
+    with pytest.raises(ServiceValidationError):
+        await hub.call("climate", "left", "set_temperature", temperature=46)
+    with pytest.raises(ServiceValidationError):
+        await hub.call(
+            "climate", "left", "set_temperature", temperature=21, hvac_mode="off"
+        )
+    hub.raw.update(safetyOk=False, errors={"FAN": 1}, water={"reservoir": 0})
+    hub.push()
+    await hass.async_block_till_done()
+    for key in ("fault", "safety_problem", "check_water"):
+        assert hub.state("binary_sensor", key).state == "on"
+    with pytest.raises(HomeAssistantError):
+        await hub.call("climate", "right", "set_temperature", temperature=21)
+    await hub.call("climate", "left", "turn_off")
+    assert hub.commands == ["CLEAR LEFT"]
+
+
+async def test_confirmation_needs_a_fresh_frame(hass, hub):
+    hub.push()
+    await hass.async_block_till_done()
+    hub.auto_respond = False
+    task = asyncio.create_task(hub.call("switch", "quiet_mode", "turn_off"))
+    await asyncio.wait_for(hub.command_received.wait(), 2)
+    hub.push(retain=True)
+    await asyncio.sleep(0)
+    assert not task.done()
+    hub.push()
+    await asyncio.wait_for(task, 2)
+    with patch("custom_components.orion_sleep_local.coordinator.COMMAND_TIMEOUT", 0.02):
+        with pytest.raises(HomeAssistantError) as error:
+            await hub.call(
+                "light", "hub_light", "turn_on", brightness=200, rgb_color=[20, 10, 5]
+            )
+        assert error.value.translation_key == "unconfirmed"
+    assert hub.commands == ["FAN QUIET OFF", "IB RGB 20 10 5"]
+    assert hub.state("light", "hub_light").attributes["brightness"] == 51
+
+
+@pytest.mark.parametrize("reason", ["disconnect", "restart", "unload"])
+async def test_interrupt_pending_and_queued_commands(hass, hub, reason):
+    hub.auto_respond = False
+    hub.push()
+    await hass.async_block_till_done()
+    bed = hub.entry.runtime_data
+    first = asyncio.create_task(bed.set_targets({"left": 21}))
+    await asyncio.wait_for(hub.command_received.wait(), 2)
+    second = asyncio.create_task(bed.set_quiet(True))
+    await asyncio.sleep(0)
+    if reason == "disconnect":
+        async_dispatcher_send(hass, mqtt.MQTT_CONNECTION_STATE, False)
+    elif reason == "restart":
+        hub.raw["uptime_ms"] = 100
+        hub.push()
+    else:
+        assert await hass.config_entries.async_unload(hub.entry.entry_id)
+    results = await asyncio.wait_for(
+        asyncio.gather(first, second, return_exceptions=True), 2
+    )
+    assert all(
+        isinstance(e, HomeAssistantError) and e.translation_key == "offline"
+        for e in results
+    )
+    assert hub.commands == ["SET LEFT 21"]
+    if reason == "disconnect":
+        assert hub.state("climate", "left").state == STATE_UNAVAILABLE
+        async_dispatcher_send(hass, mqtt.MQTT_CONNECTION_STATE, True)
+        assert hub.state("climate", "left").state == STATE_UNAVAILABLE
+        hub.auto_respond = True
+        hub.push()
+        await hass.async_block_till_done()
+        await hub.call("switch", "quiet_mode", "turn_on")
+        assert hub.commands[-1] == "FAN QUIET ON"
+
+
+async def test_fahrenheit_service(hass, hub):
+    hass.config.units = US_CUSTOMARY_SYSTEM
+    hub.push()
+    await hass.async_block_till_done()
+    await hub.call("climate", "left", "set_temperature", temperature=70.5)
+    assert hub.commands == ["SET LEFT 21.39"]
+
+
+async def test_intervening_change_prevents_start(hass, hub):
+    """The target is accepted, then cleared, before the broker returns."""
+    hub.raw["system_state"] = "SYSTEM_OFF"
+    hub.push()
+    await hass.async_block_till_done()
+    bed = hub.entry.runtime_data
+
+    async def publish(command):
+        hub.commands.append(command)
+        hub.raw["tec"]["left"]["setpoint"] = 21
+        hub.push()
+        hub.raw["tec"]["left"]["control_enabled"] = False
+        hub.push()
+        await asyncio.sleep(0)
+
+    with (
+        patch.object(bed.broker, "publish", publish),
+        pytest.raises(HomeAssistantError) as error,
+    ):
+        await bed.set_targets({"left": 21})
+    assert error.value.translation_key == "state_changed"
+    assert hub.commands == ["SET LEFT 21"]
+
+
+async def test_both_targets_must_match_together(hass, hub):
+    hub.auto_respond = False
+    hub.push()
+    await hass.async_block_till_done()
+    bed = hub.entry.runtime_data
+    task = asyncio.create_task(bed.set_targets({"right": 24, "left": 20}))
+    await asyncio.wait_for(hub.command_received.wait(), 2)
+    hub.raw["tec"]["left"]["setpoint"] = 20
+    hub.push()
+    await asyncio.sleep(0)
+    assert not task.done()
+    hub.raw["tec"]["right"]["control_enabled"] = True
+    hub.push()
+    await asyncio.wait_for(task, 2)
+    assert hub.commands == ["SET BOTH 20 24"]
+
+
+async def test_no_start_if_telemetry_incomplete(hass, hub):
+    bed = hub.entry.runtime_data
+    with pytest.raises(HomeAssistantError) as error:
+        await bed.set_targets({"left": 20})
+    assert error.value.translation_key == "offline"
+    for missing in ("control_enabled", "system_state"):
+        original = hub.raw if missing == "system_state" else hub.raw["tec"]["left"]
+        value = original.pop(missing)
+        hub.push()
+        await hass.async_block_till_done()
+        with pytest.raises(HomeAssistantError) as error:
+            await bed.set_targets({"left": 20})
+        assert error.value.translation_key == "hub_not_ready"
+        original[missing] = value
+    assert not hub.commands

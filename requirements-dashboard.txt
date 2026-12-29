@@ -1,0 +1,10 @@
+-r requirements-test.txt
+home-assistant-frontend==20260930.5
+hassil==3.12.1
+gazetteer-matcher==1.1.0
+home-assistant-intents==2026.10.6
+PyTurboJPEG==1.8.3
+mutagen==1.48.1
+ha-ffmpeg==3.2.2
+pymicro-vad==1.0.1
+pyspeex-noise==1.0.2

@@ -1,0 +1,151 @@
+# Orion Sleep Local
+
+[![CI](https://github.com/yuxincs/ha-orion-sleep-local/actions/workflows/ci.yml/badge.svg)](https://github.com/yuxincs/ha-orion-sleep-local/actions/workflows/ci.yml) · [Latest release](https://github.com/yuxincs/ha-orion-sleep-local/releases/latest) · [Download offline preview](https://github.com/yuxincs/ha-orion-sleep-local/releases/latest/download/orion-sleep-preview.html)
+
+Control an Orion Sleep topper from Home Assistant through a local MQTT broker. No Orion account, API key, or Ember & Tide installation is needed. This is an unofficial integration for **Home Assistant Core 2026.10 or later**.
+
+**Switching the hub to local MQTT disconnects the Orion app.** Plan to manage temperatures and schedules in Home Assistant while the DNS override is active. To switch back, remove the override, undo any internet block for the hub, and power-cycle it. Check the temperatures afterward.
+
+| Per side | Shared by the bed |
+| --- | --- |
+| Climate control with target, measured temperature, and on/off | Quiet mode, RGB hub light, and brightness |
+| Pad temperature, occupancy, heart rate, and breathing rate | Room humidity, hub state, firmware, and optional Wi-Fi signal |
+| Nightly temperature curve, manual holds and skips | Fault, safety, and water checks plus a button to turn off both sides |
+
+Live telemetry was checked on **firmware 2.6.3**. All commands in this project were tested against a **simulated hub**. See the [protocol notes](docs/protocol.md) for field mappings, command evidence, and limits.
+
+<img src="docs/orion-sleep-card.png" width="390" alt="Orion Sleep card with independent temperature controls for each side. Tap a large temperature to toggle that side.">
+
+The [dashboard card](#3-add-the-dashboard-card) is included. To try it offline, open the downloaded `orion-sleep-preview.html` in a browser or open [examples/card.html](examples/card.html) from a local copy of this repository. The preview uses simulated data and sends no commands to Home Assistant or the bed.
+
+Tap **Set curve** or the small graph under either side to edit its [overnight temperature curve](docs/temperature-curve.md). In the demo, **Next change** advances the simulated clock. On a real installation the curve runs in Home Assistant with the dashboard closed.
+
+## 1. Connect the bed
+
+The bed uses plaintext MQTT on TCP **1883**. Reports can contain sleep readings, the device serial number, and Wi-Fi details. Restrict this listener to the bed’s reserved address and keep it off the public internet. Use a separate authenticated listener for Home Assistant. The [Mosquitto example](examples/mosquitto/README.md) includes both listeners and their topic permissions.
+
+1. Reserve LAN addresses for the broker and the Orion hub. If you already have an authenticated MQTT server on 1883, use another IP or host for the bed broker. Keep your existing access controls in place.
+2. Start the broker. The bed needs to publish to `orion/+/out` and receive commands on `orion/+/in`. Home Assistant needs the reverse permissions.
+3. On the DNS resolver used by the bed, override **only** `dev.orionbed.com` with the broker’s LAN address. Verify the A record from the bed’s network. Check any other DNS servers supplied to that network as well.
+4. Unplug the hub for ten seconds, then reconnect it. Look for fresh `orion/<serial>/out` messages within a minute. A power cycle may clear enabled zones or change their targets.
+
+The [Ember & Tide cutover guide](https://github.com/ncbudd/ember-tide/blob/main/docs/bed-cutover.md) has instructions for several router and DNS products. This integration uses the bed’s own topics directly.
+
+### Optional read-only test on macOS
+
+With Homebrew Mosquitto installed, run the following from this repository, substituting the Mac’s LAN IP.
+
+```sh
+zsh scripts/mqtt-monitor.zsh 192.168.1.20
+```
+
+The monitor displays all incoming application messages on the Mac through a private Unix socket. Any client that reaches the TCP listener can publish. Keep the terminal output private. **Stop the monitor with Ctrl-C before starting the regular broker on the same IP and port.** Its temporary listener cannot deliver commands to the hub or supply reports to Home Assistant over TCP.
+
+## 2. Install and configure
+
+1. Install the integration and its bundled card using either method.
+   - **HACS** — Under **Custom repositories**, add `https://github.com/yuxincs/ha-orion-sleep-local` as an **Integration**, then find and download **Orion Sleep Local**.
+   - **Manual** — Download `orion_sleep_local-<version>.zip` from the [latest release](https://github.com/yuxincs/ha-orion-sleep-local/releases/latest) and extract it into `/config`. Check that `/config/custom_components/orion_sleep_local/manifest.json` exists.
+2. Restart Home Assistant. Open **Settings → Devices & services → Add integration → Orion Sleep Local**.
+3. Choose the connection that can read the bed’s status.
+
+   | Option | When to use it |
+   | --- | --- |
+   | **Connect to a separate broker** | Use the broker’s local hostname or IP and the app listener, port **1884** in the example. Enter its credentials. Enable TLS only for a TLS listener with a trusted certificate matching the host. |
+   | **Use Home Assistant’s MQTT connection** | Use this if the existing MQTT integration already has access to the Orion topics, directly or through a broker bridge. |
+
+   Without an existing MQTT integration, the separate broker form opens directly. Use the broker’s own address in this form. The hostname `dev.orionbed.com` belongs in the bed’s DNS override.
+4. Leave the serial blank to listen for four seconds and pick a reporting bed. If your broker restricts wildcard subscriptions, enter the exact serial from the topic. Setup requires fresh matching telemetry and sends no commands.
+5. Add each additional bed separately. **Reconfigure** keeps the serial number and entity identities when you change brokers. Enter the password again if required.
+
+## 3. Add the dashboard card
+
+After adding the integration, refresh your browser or reopen the Home Assistant app. Edit a dashboard, choose **Add card → By card**, search for **Orion Sleep**, and save. The integration registers the card automatically. No separate resource or HACS frontend installation is required.
+
+The editor lets you choose a bed, set a title, name each side, and hide heart and breathing rates. With multiple beds, select one per card. Renaming an entity in Home Assistant won’t break the card.
+
+- **Temperatures** — The large number is the target. **Now** shows the measured pad temperature. Gray means the side is off or unavailable.
+- **Pillows** — A person icon means the sensor detects someone on that side. A clear pillow means empty. A dash means the reading is missing or stale. Occupancy is independent of heating, cooling and power. The names below the bed are labels you choose.
+- **Bedding** — Blue light moves toward the foot for cooling and coral light moves toward the pillows for heating. The card [estimates demand](docs/protocol.md#bedding-animation) from confirmed readings. Actual heater and cooler activity is unverified. Enable reduced motion on your device to keep the colors still.
+- **Controls** — Tap the large temperature to turn that side on or off. An off side shows its last reported target in gray. Tap **−** or **+** to adjust an active side in 0.5 °C or 1 °F steps. Consecutive taps send one request after a brief pause. To open Home Assistant’s climate panel, tap **•••** and then the **Now** reading.
+- **Temperature curve** — Drag a point, tap a time or adjust a temperature. The sliders button shifts all four times or temperatures together and lets you copy the other side. **Save curve** stores the plan. **Follow curve** enables it for an already powered side. [See the timing and override guide](docs/temperature-curve.md).
+- **Bed details (•••)** — See occupancy, heart rate, breathing rate and room humidity. Tap a reading for its history. **Quiet** toggles quiet mode, **Light** opens color and brightness controls, and **Both off** stops both sides. Tap the up arrow or press Escape to collapse the details. Faults and offline warnings always stay visible.
+
+For a single bed, the minimal YAML is `type: custom:orion-sleep-card`. All other fields are optional.
+
+```yaml
+type: custom:orion-sleep-card
+title: Bedroom
+left_name: Alex
+right_name: Sam
+show_vitals: true
+# device_id: YOUR_HOME_ASSISTANT_DEVICE_ID
+```
+
+## 4. Use the controls
+
+Use the left and right climate entities with the dashboard or standard `climate` actions. Each accepts one target. The hub decides when to heat or cool. Setting a target enables the side. Turning a side back on reuses its current reported target. Turning it off leaves the other side alone. Verify side assignment on your installation.
+
+**Set both temperatures** sends both targets together. In **Developer tools → Actions**, select the bed and enter degrees Celsius. Omitting `right` uses the left target for both sides.
+
+```yaml
+action: orion_sleep_local.set_temperatures
+data:
+  device_id: YOUR_HOME_ASSISTANT_DEVICE_ID
+  left: 21.5
+  right: 23
+```
+
+Standard climate actions use Home Assistant’s configured temperature unit. The two-side action always uses °C. The accepted range is 10–45 °C. A particular bed may apply narrower limits.
+
+Use **Follow left curve** or **Follow right curve** to start or stop following a saved curve. The integration schedules the next change for each side with a one-shot timer. A curve never powers on a side. [Upgrading from 0.4](docs/temperature-curve.md#upgrading-from-04) preserves your saved curves and starts enabled ones paused.
+
+The integration never starts the bed on setup, reconnect, or reboot. Commands wait for live confirmation. If a command times out, check the current state before retrying. The temperature target can be accepted well before the pad reaches it.
+
+## Troubleshooting and privacy
+
+- **No reports** — Check that the hub connected to the broker on 1883, Home Assistant is on the app listener, and the firewall allows each connection. Check for a public DNS alias or IPv6 answer that could bypass the local override. A retained report cannot complete setup.
+- **Unavailable entities** — A broker disconnect or 20 seconds without a valid report marks live readings and controls unavailable. Saved curves remain editable. After the bed reconnects, use **Resume** to continue a paused curve on a powered side. A frozen sleep sensor only affects that side’s occupancy and vitals.
+- **Both sides occupied** — Sensor coverage can overlap. Matching readings do not establish that two people are present. Sleep readings are unsuitable for medical decisions.
+- **Privacy** — Home Assistant may record the history of enabled sensors. Disable unwanted entities or [exclude them from Recorder](https://www.home-assistant.io/integrations/recorder/#configure-filter). Integration diagnostics omit credentials, network addresses, serials, occupancy, and vital signs. Avoid sharing raw MQTT output.
+- **Wi-Fi signal** — Enable this diagnostic entity under the device’s entity settings if needed. Firmware appears on the device page.
+
+## Development
+
+Use Python 3.14 and install Mosquitto locally for the loopback test. No bed, DNS changes, or existing MQTT server are needed for the suite.
+
+```sh
+uv venv --python 3.14
+uv pip install -r requirements-test.txt
+.venv/bin/python -m pytest
+.venv/bin/ruff check custom_components tests scripts
+.venv/bin/ruff format --check custom_components tests scripts
+.venv/bin/python scripts/package.py
+```
+
+The loopback test runs a temporary broker on an OS-assigned port at `127.0.0.1` and skips when Mosquitto is missing. Other tests use synthetic frames and mocks. The packaging script writes a versioned ZIP and a standalone `orion-sleep-preview.html` under `dist/`.
+
+The card ships directly from `custom_components/orion_sleep_local/frontend/orion-sleep-card.js`. No build is required. To run the offline card tests, use Node.js 20 or later.
+
+```sh
+npm ci
+npx playwright install chromium webkit
+npm test
+npm test -- --browser=webkit
+npm run check:format
+```
+
+An optional end-to-end test starts a temporary Home Assistant dashboard on loopback, signs in as a test user, and exercises the card picker, visual editor, curve storage, and controls with an in-memory hub. Run it after setting up the browser tests.
+
+```sh
+uv pip install -r requirements-dashboard.txt
+.venv/bin/python -m pytest tests/dashboard_smoke.py
+```
+
+### Publishing a release
+
+1. Set the stable `X.Y.Z` version in [manifest.json](custom_components/orion_sleep_local/manifest.json). Optionally add `docs/releases/X.Y.Z.md` for the release notes. GitHub generates notes when the file is absent.
+2. Push the changes to `main` and wait for [CI](https://github.com/yuxincs/ha-orion-sleep-local/actions/workflows/ci.yml) to pass.
+3. Tag the tested commit with `git tag -a vX.Y.Z -m "Orion Sleep Local vX.Y.Z"` and run `git push origin vX.Y.Z`, substituting the version.
+
+The [release workflow](.github/workflows/release.yml) checks that the tag matches the manifest and reruns CI on the tagged commit. It publishes the ZIP, offline preview, and `SHA256SUMS` only after all checks pass.

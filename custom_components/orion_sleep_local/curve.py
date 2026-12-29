@@ -1,0 +1,172 @@
+"""Four local clock times define a recurring night, independent of Home Assistant.
+
+Repeated wall times run once, at their first occurrence. Missing times snap to
+the end of the DST gap. If boundaries coincide, the latest phase wins. Gradual
+changes are evenly spaced in elapsed time between these resolved boundaries.
+"""
+
+import re
+from bisect import bisect_right
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, time, timedelta, tzinfo
+from itertools import pairwise
+
+PHASES = ("bedtime", "early_night", "late_night", "wake_up")
+_DAY = timedelta(days=1)
+_TIME = re.compile(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]")
+
+
+@dataclass(frozen=True, slots=True)
+class Snapshot:
+    """All event times are UTC. Targets are Celsius, ready for the hub."""
+
+    night: date
+    phase: str
+    target: float
+    phase_at: datetime
+    next_at: datetime
+    next_target: float
+    next_phase_at: datetime
+    next_phase_target: float
+
+
+@dataclass(frozen=True, slots=True)
+class _Point:
+    """Keep temperatures in integer display steps (half °C or whole °F)."""
+
+    clock: time
+    level: int
+
+    @classmethod
+    def parse(cls, raw: object, unit: str) -> _Point:
+        if not isinstance(raw, dict) or raw.keys() != {"time", "temperature"}:
+            raise ValueError("Each point requires only time and temperature")
+        clock, value = raw["time"], raw["temperature"]
+        if not isinstance(clock, str) or not _TIME.fullmatch(clock):
+            raise ValueError("Use 24-hour HH:MM times")
+        low, high, scale = (10, 45, 2) if unit == "°C" else (50, 113, 1)
+        if type(value) not in (int, float) or not low <= value <= high:
+            raise ValueError(f"Temperature must be between {low} and {high} {unit}")
+        level = value * scale
+        if not level.is_integer():
+            raise ValueError(f"Temperature must use increments of {1 / scale:g} {unit}")
+        return cls(time.fromisoformat(clock), int(level))
+
+
+def _instant(day: date, clock: time, zone: tzinfo) -> datetime:
+    """Resolve a wall time to its first occurrence or the first instant after a gap."""
+    local = datetime.combine(day, clock, zone)
+    end = local.astimezone(UTC)
+    if end.astimezone(zone) == local:
+        return end
+
+    # A nonexistent local time maps to opposite sides of the gap under the two
+    # fold settings. Locate the transition without assuming a one-hour jump.
+    start = local.replace(fold=1).astimezone(UTC)
+    while end - start > timedelta.resolution:
+        mid = start + (end - start) // 2
+        if mid.astimezone(zone) < local:
+            start = mid
+        else:
+            end = mid
+    return end
+
+
+@dataclass(frozen=True, slots=True)
+class Curve:
+    """One recurring profile in the user's chosen display unit."""
+
+    mode: str
+    unit: str
+    points: tuple[_Point, ...]
+
+    @classmethod
+    def parse(cls, raw: object) -> Curve:
+        """Validate the complete profile, including a single wrap at midnight."""
+        if not isinstance(raw, dict) or raw.keys() != {"mode", "unit", "points"}:
+            raise ValueError("A profile requires only mode, unit and points")
+        mode, unit, values = raw["mode"], raw["unit"], raw["points"]
+        if mode not in ("steps", "gradual") or unit not in ("°C", "°F"):
+            raise ValueError("Invalid profile mode or unit")
+        if not isinstance(values, list) or len(values) != len(PHASES):
+            raise ValueError("A profile requires four points")
+        points = tuple(_Point.parse(value, unit) for value in values)
+        bedtime = points[0].clock
+        order = [(p.clock < bedtime, p.clock) for p in points]
+        if any(a >= b for a, b in pairwise(order)):
+            raise ValueError("Times must increase from bedtime until the next bedtime")
+        return cls(mode, unit, points)
+
+    def as_dict(self) -> dict[str, object]:
+        """Return a fresh JSON-compatible profile without losing display precision."""
+        return {
+            "mode": self.mode,
+            "unit": self.unit,
+            "points": [
+                {
+                    "time": p.clock.isoformat(timespec="minutes"),
+                    "temperature": p.level / 2 if self.unit == "°C" else p.level,
+                }
+                for p in self.points
+            ],
+        }
+
+    def _celsius(self, level: int) -> float:
+        return level / 2 if self.unit == "°C" else round((level - 32) * 5 / 9, 2)
+
+    def phase_time(self, night: date, phase: str, tz: tzinfo) -> datetime:
+        """Get a phase's UTC instant from the local date on which bedtime falls."""
+        clock = self.points[PHASES.index(phase)].clock
+        day = night + _DAY if clock < self.points[0].clock else night
+        return _instant(day, clock, tz)
+
+    def at(self, now: datetime) -> Snapshot:
+        """Find the current phase and next timer deadline from an aware local time."""
+        zone = now.tzinfo
+        if zone is None or now.utcoffset() is None:
+            raise ValueError("A timezone-aware local time is required")
+        utc = now.astimezone(UTC)
+        night = utc.astimezone(zone).date()
+        if utc < self.phase_time(night, "bedtime", zone):
+            night -= _DAY
+
+        # Include tomorrow's points so a gap that spans bedtime can also
+        # collapse the following phase into the same instant.
+        starts = [
+            self.phase_time(day, phase, zone)
+            for day in (night, night + _DAY)
+            for phase in PHASES
+        ]
+        index = bisect_right(starts, utc) - 1
+        start, end = starts[index], starts[index + 1]
+        upcoming = bisect_right(starts, end) - 1
+        level = self.points[index].level
+        endpoint = self.points[upcoming % len(PHASES)].level
+        next_at, next_level = end, endpoint
+
+        # Wake-up holds until bedtime. Flat segments still have a named event.
+        count = abs(endpoint - level)
+        if self.mode == "gradual" and upcoming < len(PHASES) and count:
+            direction = 1 if endpoint > level else -1
+            duration = end - start
+            completed = (utc - start) * count // duration
+            level += direction * completed
+            next_level = level + direction
+            # Round each deadline up to the first representable microsecond,
+            # so a timer fired exactly on it never schedules itself again.
+            next_at = (
+                start
+                + (duration * (completed + 1) + timedelta(microseconds=count - 1))
+                // count
+            )
+
+        return Snapshot(
+            night=night,
+            phase=PHASES[index],
+            target=self._celsius(level),
+            phase_at=start,
+            next_at=next_at,
+            next_target=self._celsius(next_level),
+            next_phase_at=end,
+            next_phase_target=self._celsius(endpoint),
+        )

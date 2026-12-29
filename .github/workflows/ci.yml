@@ -1,0 +1,114 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Hassfest and HACS
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: home-assistant/actions/hassfest@07f46fd2e19967768b5fd3000f91f857452b767c # 2026.11.0
+      - uses: hacs/action@1ebf01c408f29afcb6406bd431bc98fd8cbb15aa # main
+        with:
+          category: integration
+          comment: "false"
+          ignore: license # No project license has been selected.
+
+  integration:
+    name: Home Assistant and simulated hub
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.7"
+          enable-cache: true
+          cache-dependency-glob: "requirements-*.txt"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          cache: npm
+      - name: Install Home Assistant and the local test broker
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends mosquitto libturbojpeg
+          command -v mosquitto
+          uv venv --python 3.14
+          uv pip install -r requirements-dashboard.txt
+      - name: Check Python
+        run: |
+          .venv/bin/ruff check custom_components tests scripts
+          .venv/bin/ruff format --check custom_components tests scripts
+      - name: Test integration and loopback MQTT
+        run: .venv/bin/python -m pytest --timeout=60 -ra
+      - name: Exercise the card in Home Assistant
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+          .venv/bin/python -m pytest tests/dashboard_smoke.py --timeout=90 --log-level=ERROR
+
+  card:
+    name: Dashboard card
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          cache: npm
+      - run: npm ci
+      - run: npm run check:format
+      - run: npx playwright install --with-deps chromium webkit
+      - run: npm test -- --browser=chromium
+      - run: npm test -- --browser=webkit
+
+  package:
+    name: Build installation ZIP and preview
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Package and check the manifest version on tags
+        run: |
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            python3 scripts/package.py --tag "$GITHUB_REF_NAME"
+            notes="docs/releases/${GITHUB_REF_NAME#v}.md"
+            if [[ -f "$notes" ]]; then
+              cp "$notes" dist/notes.md
+            fi
+          else
+            python3 scripts/package.py
+          fi
+          cd dist
+          sha256sum orion_sleep_local-*.zip orion-sleep-preview.html > SHA256SUMS
+          sha256sum --check SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: orion-sleep-local
+          path: |
+            dist/orion_sleep_local-*.zip
+            dist/orion-sleep-preview.html
+            dist/SHA256SUMS
+            dist/notes.md
+          if-no-files-found: error
+          retention-days: 7

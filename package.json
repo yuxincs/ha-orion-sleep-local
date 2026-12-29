@@ -1,0 +1,12 @@
+{
+  "name": "orion-sleep-card",
+  "private": true,
+  "scripts": {
+    "test": "playwright test tests/card.spec.mjs",
+    "check:format": "prettier --check custom_components/orion_sleep_local/frontend/orion-sleep-card.js examples/card.html examples/curve.js tests/card.spec.mjs tests/dashboard-smoke.mjs"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.1",
+    "prettier": "3.10.3"
+  }
+}
