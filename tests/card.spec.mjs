@@ -18,6 +18,23 @@ test.beforeEach(async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Bedroom" })).toBeVisible();
 });
 
+test("waits for Home Assistant when the card script loads first", async ({
+  page,
+}) => {
+  // A fresh document starts without the preview's registered elements.
+  await page.goto("about:blank");
+  await page.setContent("<home-assistant></home-assistant>");
+  await page.addScriptTag({ path: source });
+  const registered = () =>
+    page.evaluate(() => Boolean(customElements.get("orion-sleep-card")));
+  expect(await registered()).toBe(false);
+  await page.evaluate(() => {
+    customElements.define("home-assistant", class extends HTMLElement {});
+  });
+  expect(await registered()).toBe(true);
+  expect(await page.evaluate(() => window.customCards.length)).toBe(1);
+});
+
 test("registers once, offers a native visual form and selects this integration only", async ({
   page,
 }) => {

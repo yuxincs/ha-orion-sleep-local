@@ -1,5 +1,10 @@
 // Orion Sleep Local. Self-contained Home Assistant dashboard card.
-(() => {
+(async () => {
+  // Home Assistant can replace both customElements and HTMLElement at startup.
+  // Wait for its host before defining the class. The offline preview has no host.
+  if (document.querySelector("home-assistant"))
+    await customElements.whenDefined("home-assistant");
+
   const TAG = "orion-sleep-card";
   const PLATFORM = "orion_sleep_local";
   const SIDES = ["left", "right"];
