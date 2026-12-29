@@ -2,6 +2,7 @@
   "domain": "orion_sleep_local",
   "name": "Orion Sleep Local",
   "after_dependencies": ["frontend", "http", "mqtt"],
+  "categories": ["health_wellbeing"],
   "codeowners": ["@yuxincs"],
   "config_flow": true,
   "documentation": "https://github.com/yuxincs/ha-orion-sleep-local",
