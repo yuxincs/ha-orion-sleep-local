@@ -25,7 +25,7 @@ Tap **Set curve** or the small graph under either side to edit its [overnight te
 The bed uses plaintext MQTT on TCP **1883**. Reports can contain sleep readings, the device serial number, and Wi-Fi details. Restrict this listener to the bed’s reserved address and keep it off the public internet. Use a separate authenticated listener for Home Assistant. The [Mosquitto example](examples/mosquitto/README.md) includes both listeners and their topic permissions.
 
 1. Reserve LAN addresses for the broker and the Orion hub. If you already have an authenticated MQTT server on 1883, use another IP or host for the bed broker. Keep your existing access controls in place.
-2. Start the broker. The bed needs to publish to `orion/+/out` and receive commands on `orion/+/in`. Home Assistant needs the reverse permissions.
+2. Start the broker. The bed publishes live status to `orion/+/out` and receives commands on `orion/+/in`. Home Assistant needs the reverse permissions. The [bed topic rules](examples/mosquitto/bed.acl) also allow the hub to publish left and right history. Home Assistant only uses live status.
 3. On the DNS resolver used by the bed, override **only** `dev.orionbed.com` with the broker’s LAN address. Verify the A record from the bed’s network. Check any other DNS servers supplied to that network as well.
 4. Unplug the hub for ten seconds, then reconnect it. Look for fresh `orion/<serial>/out` messages within a minute. A power cycle may clear enabled zones or change their targets.
 
@@ -39,7 +39,7 @@ With Homebrew Mosquitto installed, run the following from this repository, subst
 zsh scripts/mqtt-monitor.zsh 192.168.1.20
 ```
 
-The monitor displays all incoming application messages on the Mac through a private Unix socket. Any client that reaches the TCP listener can publish. Keep the terminal output private. **Stop the monitor with Ctrl-C before starting the regular broker on the same IP and port.** Its temporary listener cannot deliver commands to the hub or supply reports to Home Assistant over TCP.
+The monitor uses a private Unix socket. With Python 3.9 or later, it shows the first status for each bed immediately and groups repeated reports every 30 seconds. Use `zsh scripts/mqtt-monitor.zsh --raw 192.168.1.20` to print every payload. Any client that reaches the TCP listener can publish. Keep the terminal output private. **Stop the monitor with Ctrl-C before starting the regular broker on the same IP and port.** Its temporary listener cannot deliver commands to the hub or supply reports to Home Assistant over TCP.
 
 ## 2. Install and configure
 
@@ -64,8 +64,15 @@ After adding the integration, refresh your browser or reopen the Home Assistant 
 
 The editor lets you choose a bed, set a title, name each side, and hide heart and breathing rates. With multiple beds, select one per card. Renaming an entity in Home Assistant won’t break the card.
 
+**Stand at the foot of the bed facing the pillows.** The card and its curve editor match what you see. Orion [names the sides from the sleeper’s perspective](https://github.com/tdickman/orion-sleep-local-mqtt-home-assistant#entities-per-bed). The card keeps saved names, sensor readings and curves attached to their original zones. Home Assistant entities, YAML keys and automation targets keep Orion’s convention.
+
+| Card position | Orion and HA entity | Card YAML | Example |
+| --- | --- | --- | --- |
+| Left | Right | `right_name` | Sam |
+| Right | Left | `left_name` | Alex |
+
 - **Temperatures** — The large number is the target. **Now** shows the measured pad temperature. Gray means the side is off or unavailable.
-- **Pillows** — A person icon means the sensor detects someone on that side. A clear pillow means empty. A dash means the reading is missing or stale. Occupancy is independent of heating, cooling and power. The names below the bed are labels you choose.
+- **Pillows** — A person icon means occupied. A clear pillow means empty. A dash means uncertain or unavailable. Open **Bed details** to see whether the two sensors may be picking up the same sleeper. Occupancy is independent of heating, cooling and power.
 - **Bedding** — Blue light moves toward the foot for cooling and coral light moves toward the pillows for heating. The card [estimates demand](docs/protocol.md#bedding-animation) from confirmed readings. Actual heater and cooler activity is unverified. Enable reduced motion on your device to keep the colors still.
 - **Controls** — Tap the large temperature to turn that side on or off. An off side shows its last reported target in gray. Tap **−** or **+** to adjust an active side in 0.5 °C or 1 °F steps. Consecutive taps send one request after a brief pause. To open Home Assistant’s climate panel, tap **•••** and then the **Now** reading.
 - **Temperature curve** — Drag a point, tap a time or adjust a temperature. The sliders button shifts all four times or temperatures together and lets you copy the other side. **Save curve** stores the plan. **Follow curve** turns that side on at bedtime and follows the saved temperatures. [See the timing and override guide](docs/temperature-curve.md).
@@ -76,8 +83,8 @@ For a single bed, the minimal YAML is `type: custom:orion-sleep-card`. All other
 ```yaml
 type: custom:orion-sleep-card
 title: Bedroom
-left_name: Alex
 right_name: Sam
+left_name: Alex
 show_vitals: true
 # device_id: YOUR_HOME_ASSISTANT_DEVICE_ID
 ```
@@ -108,7 +115,7 @@ The integration never starts the bed on setup, reconnect, or reboot. Commands wa
 
 - **No reports** — Check that the hub connected to the broker on 1883, Home Assistant is on the app listener, and the firewall allows each connection. Check for a public DNS alias or IPv6 answer that could bypass the local override. A retained report cannot complete setup.
 - **Unavailable entities** — A broker disconnect or 20 seconds without a valid report marks live readings and controls unavailable. Saved curves remain editable. A gap before bedtime can recover in time for the scheduled start. If a curve shows **Paused**, check the bed and tap **Resume** after it reconnects. A frozen sleep sensor only affects that side’s occupancy and vitals.
-- **Both sides occupied** — Sensor coverage can overlap. Matching readings do not establish that two people are present. Sleep readings are unsuitable for medical decisions.
+- **Signal overlap** — One sleeper can trigger both sensors. When the [occupancy filter](docs/protocol.md#sleep-readings) suspects an echo, Home Assistant shows the second side as `unknown` with `possible_echo: true` and hides its rates. Automations should check explicitly for `on` or `off`. Both sides can still show occupied if HA starts while the bed is occupied or the signals diverge. Sleep readings are unsuitable for medical decisions.
 - **Privacy** — Home Assistant may record the history of enabled sensors. Disable unwanted entities or [exclude them from Recorder](https://www.home-assistant.io/integrations/recorder/#configure-filter). Integration diagnostics omit credentials, network addresses, serials, occupancy, and vital signs. Avoid sharing raw MQTT output.
 - **Wi-Fi signal** — Enable this diagnostic entity under the device’s entity settings if needed. Firmware appears on the device page.
 
@@ -126,6 +133,28 @@ uv pip install -r requirements-test.txt
 ```
 
 The loopback test runs a temporary broker on an OS-assigned port at `127.0.0.1` and skips when Mosquitto is missing. Other tests use synthetic frames and mocks. The packaging script writes a versioned ZIP and a standalone `orion-sleep-preview.html` under `dist/`.
+
+To record messages from test clients, install Mosquitto 2.x (including `mosquitto_passwd`) and the test dependencies above. Start the [standalone recorder](scripts/mqtt_lab.py) on a trusted, firewalled network.
+
+```sh
+.venv/bin/python scripts/mqtt_lab.py
+```
+
+The broker listens on all IPv4 interfaces (`0.0.0.0:1883`). **Beds can connect without a username or password.** Anonymous clients can publish to `orion/+/out`, `orion/+/historical/left` and `orion/+/historical/right`, and receive commands on `orion/+/in`. Restrict access to trusted devices because any reachable client can submit readings or read commands.
+
+In Home Assistant, choose **Connect to a separate broker** and enter the dev machine’s LAN address, port `1883`, TLS off, username `lab` and the password from the file shown at startup. Leave the serial blank for discovery. An anonymous connection can subscribe but receives no status, so discovery reports “No fresh Orion reports arrived.” Each broker restart generates a new password. Use **Reconfigure** to update an existing entry.
+
+The `lab` account can read and write `orion/#`. The recorder has a separate read-only account. Credentials and payloads travel in plaintext. Press Ctrl-C to stop the broker and remove its temporary credentials.
+
+Use `--port` to select another free port. Use `--loopback` for unrestricted anonymous clients on `127.0.0.1` or `--demo` to simulate a status, command and ping exchange on loopback and exit. All modes run without an upstream connection.
+
+The terminal and `broker.log` show the first status per bed, then a count of additional reports and the longest gap every 30 seconds. Use `--bucket-seconds 10` for shorter summaries or `--bucket-seconds 0` to see every report. Changing readings such as temperature and uptime stay grouped. Commands, power or target changes, warnings and disconnects appear immediately. The next report flags any pause of at least three seconds and any drop in uptime.
+
+For longer disconnect tests, use `--summary-only`. This saves only `broker.log`, including connections, disconnects, ping events, status counts and telemetry gaps. It skips raw payload and packet recording. The broker still delivers messages normally.
+
+Each run creates a private directory under `dist/mqtt-lab/` or your chosen `--log-dir`. In full mode, `packets.log` keeps Mosquitto’s debug output. The `messages.jsonl` file records `orion/#` deliveries with UTC timestamps, QoS, retain flags and byte counts. Non-UTF-8 payloads use `payload_base64`. Keep these files private.
+
+Logs rotate within a **256 MiB budget per run**. Use `--log-limit-mib 64` to reduce the budget. Each log keeps its current file and up to three backups, from `.1` (newest) to `.3` (oldest). At the default limit, the four message files together retain up to 192 MiB, packet logs 48 MiB and event logs 16 MiB. Summary-only mode uses just the event budget. A record larger than one file is skipped with a warning. Previous run directories are left intact. Use `tail -F` to follow the current file across rotations.
 
 The card ships directly from `custom_components/orion_sleep_local/frontend/orion-sleep-card.js`. No build is required. To run the offline card tests, use Node.js 20 or later.
 

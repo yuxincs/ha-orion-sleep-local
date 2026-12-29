@@ -31,6 +31,13 @@ class Occupancy(OrionEntity, BinarySensorEntity):
     _attr_device_class = BinarySensorDeviceClass.OCCUPANCY
 
     @property
+    def extra_state_attributes(self) -> dict[str, bool] | None:
+        """Explain an ambiguous reading without exposing rates or other sides."""
+        assert self._sleep_side is not None
+        reading = self.coordinator.readings[self._sleep_side]
+        return {"possible_echo": True} if reading and reading.possible_echo else None
+
+    @property
     def is_on(self) -> bool | None:
         assert self._sleep_side is not None
         reading = self.coordinator.readings[self._sleep_side]

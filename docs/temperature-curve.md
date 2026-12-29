@@ -1,6 +1,6 @@
 # Overnight temperature curve
 
-Tap **Set curve** under a side of the bed. Both sides have independent plans that repeat daily. Tap the time or graph to reopen the editor.
+Tap **Set curve** under a side of the bed. The tabs match the view from the foot of the bed facing the pillows. The [side mapping](../README.md#3-add-the-dashboard-card) keeps each profile on its original Orion zone. Both sides have independent plans that repeat daily. Tap the time or graph to reopen the editor.
 
 <img src="temperature-curve.png" width="390" alt="Temperature curve editor with the active bedtime point highlighted, four editable rows and a Follow curve switch">
 

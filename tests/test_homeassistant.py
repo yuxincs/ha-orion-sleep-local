@@ -176,6 +176,32 @@ async def test_card_entity_discovery(hass, hub):
             assert display["tk"] == key
 
 
+async def test_possible_echo_is_unknown_without_duplicate_vitals(hass, hub, freezer):
+    """A sensor echo cannot claim a person is present or absent."""
+    for tick in range(12):
+        first = sensor(tick, 5 if tick < 2 else 0)
+        other = sensor(tick, 5 if tick < 3 else 0)
+        other[15:17] = [70, 16]
+        hub.raw["sensors"] = {"sensor1": first, "sensor2": other}
+        hub.push()
+        await hass.async_block_till_done()
+        freezer.tick(timedelta(seconds=1))
+    assert hub.state("binary_sensor", "left_occupancy").state == "on"
+    assert hub.state("sensor", "left_heart").state == "68"
+    suspect = hub.state("binary_sensor", "right_occupancy")
+    assert suspect.state == "unknown"
+    assert suspect.attributes["possible_echo"] is True
+    assert hub.state("sensor", "right_heart").state == "unknown"
+    assert hub.state("sensor", "right_breathing").state == "unknown"
+    hub.raw["sensors"] = {"sensor1": sensor(12, 0), "sensor2": sensor(12, 5)}
+    hub.push()
+    await hass.async_block_till_done()
+    clear = hub.state("binary_sensor", "right_occupancy")
+    assert clear.state == "off"
+    assert "possible_echo" not in clear.attributes
+    assert not hub.commands
+
+
 async def test_live_entities_and_diagnostics(hass, hub, freezer):
     assert hub.state("climate", "left").state == STATE_UNAVAILABLE
     hub.push(retain=True)

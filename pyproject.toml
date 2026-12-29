@@ -5,6 +5,8 @@ addopts = "-q"
 
 [tool.ruff]
 target-version = "py314"
+# The standalone macOS monitor can use the system Python.
+per-file-target-version = { "scripts/mqtt_summary.py" = "py39" }
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "ASYNC", "RUF"]

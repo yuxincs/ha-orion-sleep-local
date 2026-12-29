@@ -97,10 +97,11 @@
         <button id="next-change">Next change</button>
         <select aria-label="Scenario" id="scenario">
           <option value="occupied">Both in bed</option>
-          <option value="left">Left in bed</option>
-          <option value="right">Right in bed</option>
+          <option value="right">Left in bed</option>
+          <option value="left">Right in bed</option>
+          <option value="echo">Signal overlap</option>
           <option value="empty">Empty bed</option>
-          <option value="sensor">Left sensor offline</option>
+          <option value="sensor">Right sensor offline</option>
           <option value="new">No curves yet</option>
           <option value="idle">At target</option>
           <option value="single">One side off</option>
@@ -226,9 +227,11 @@
           const left = side === "left";
           const powered = !empty && (!single || left);
           const missing = scenario.value === "sensor" && left;
+          const echo = scenario.value === "echo" && !left;
           const occupied =
             !empty &&
             !missing &&
+            !echo &&
             (!["left", "right"].includes(scenario.value) ||
               scenario.value === side);
           const temperature = fahrenheit ? (left ? 68 : 78) : left ? 20 : 25.5;
@@ -252,7 +255,14 @@
           add(
             "binary_sensor",
             side + "_occupancy",
-            missing ? "unavailable" : occupied ? "on" : "off",
+            missing
+              ? "unavailable"
+              : echo
+                ? "unknown"
+                : occupied
+                  ? "on"
+                  : "off",
+            echo ? { possible_echo: true } : {},
           );
           add(
             "sensor",

@@ -71,6 +71,7 @@ const demoCurves = (() => {
   const canStart = (side) =>
     state(side) === "off" &&
     ["SYSTEM_ON", "SYSTEM_OFF"].includes(state("system"));
+  const offline = () => state("system") === "unavailable";
   const blocked = () =>
     ["safety_problem", "fault", "check_water"].some(
       (key) => state(key) !== "off",
@@ -81,7 +82,7 @@ const demoCurves = (() => {
     if (!enabled) return { status: curve ? "off" : "unconfigured" };
     const current = snapshot(curve);
     const { active, phase } = current;
-    if (blocked()) return { status: "paused" };
+    if (!offline() && blocked()) return { status: "paused" };
     if (override) {
       const { status, until } = override;
       return {
@@ -92,6 +93,7 @@ const demoCurves = (() => {
         next: snapshot(curve, until).target,
       };
     }
+    if (offline()) return { status: "reconnecting" };
     if (canStart(side)) {
       return {
         status: "scheduled",
@@ -116,7 +118,7 @@ const demoCurves = (() => {
       const { curve, revision, enabled } = plan;
       const reading = view(side);
       const next_at = reading.at ? iso(reading.at) : null;
-      if (next_at) advance.disabled = false;
+      if (next_at && !offline()) advance.disabled = false;
       add("switch", side + "_follow_curve", enabled ? "on" : "off");
       add("sensor", side + "_curve_next", next_at ?? "unknown", {
         device_class: "timestamp",

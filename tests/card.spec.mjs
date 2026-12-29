@@ -49,6 +49,9 @@ test("registers once, offers a native visual form and selects this integration o
       stub: Card.getStubConfig(hass),
       selector: form.schema[0].selector,
       toggle: form.computeLabel({ name: "show_vitals" }),
+      names: form.schema
+        .find((field) => field.type === "grid")
+        .schema.map((field) => [field.name, form.computeLabel(field)]),
       suggested: suggestion(hass, ids.left),
       ignored: suggestion(hass, ids.humidity),
       size: card.getGridOptions(),
@@ -60,6 +63,10 @@ test("registers once, offers a native visual form and selects this integration o
     stub: { device_id: "demo" },
     selector: { device: { filter: { integration: "orion_sleep_local" } } },
     toggle: "Show heart and breathing rates",
+    names: [
+      ["right_name", "Left side"],
+      ["left_name", "Right side"],
+    ],
     suggested: {
       config: { type: "custom:orion-sleep-card", device_id: "demo" },
     },
@@ -86,8 +93,8 @@ test("registers once, offers a native visual form and selects this integration o
     "<i>Bed</i>",
   );
   await expect(zone(page).locator(".vitals")).toBeHidden();
-  await expect(zone(page).locator("h3")).toHaveText("Left");
-  await action(page, "Left power, target 68°F").click();
+  await expect(zone(page).locator("h3")).toHaveText("Right");
+  await action(page, "Right power, target 68°F").click();
   expect(await published(page)).toEqual([]);
 });
 
@@ -126,7 +133,7 @@ const pillow = (page, side) =>
 
 async function expectPillow(page, side, state) {
   const graphic = pillow(page, side);
-  const label = side === "left" ? "Left" : "Right";
+  const label = side === "left" ? "Right" : "Left";
   const description = state === "unknown" ? "occupancy unavailable" : state;
   await expect(graphic).toHaveAccessibleName(label + " side " + description);
   await expect(graphic).toHaveAttribute("data-occupancy", state);
@@ -146,8 +153,8 @@ test("shows independent occupancy directly on the pillows without opening detail
   ).toBeVisible();
   for (const [scenario, left, right] of [
     ["occupied", "occupied", "occupied"],
-    ["left", "occupied", "empty"],
-    ["right", "empty", "occupied"],
+    [{ label: "Left in bed" }, "empty", "occupied"],
+    [{ label: "Right in bed" }, "occupied", "empty"],
     ["empty", "empty", "empty"],
     ["single", "occupied", "occupied"],
     ["sensor", "unknown", "occupied"],
@@ -202,6 +209,33 @@ test("refreshes pillow readings without inferring them from power, vitals or the
   expect(await published(page)).toEqual([]);
 });
 
+test("explains a possible echo without showing a second sleeper or stale vitals", async ({
+  page,
+}) => {
+  await page.locator("#scenario").selectOption("echo");
+  const suspect = zone(page, "right");
+  await expectPillow(page, "left", "occupied");
+  await expect(pillow(page, "right")).toHaveAccessibleName(
+    "Left side possible signal overlap",
+  );
+  await expect(pillow(page, "right").locator(".person")).toBeHidden();
+  await expect(pillow(page, "right").locator(".no-reading")).toBeVisible();
+  await expect(suspect.locator(".occupancy")).toBeHidden();
+  await action(page, "Bed details").click();
+  await expect(suspect.locator(".occupancy")).toHaveText("Signal overlap");
+  await expect(zone(page).locator(".occupancy")).toHaveText("In bed");
+  await page.evaluate(() => update("right_heart", "64"));
+  await expect(suspect.locator("[data-action=heart]")).toBeDisabled();
+  await expect(suspect.locator("[data-action=heart]")).toHaveText("—");
+  await page.evaluate(() => update("right_occupancy", "unavailable"));
+  await expectPillow(page, "right", "unknown");
+  await expect(suspect.locator(".occupancy")).toBeHidden();
+  await page.evaluate(() => update("right_occupancy", "on"));
+  await expectPillow(page, "right", "occupied");
+  await expect(suspect.locator("[data-action=heart]")).toHaveText("64");
+  expect(await published(page)).toEqual([]);
+});
+
 const movement = (page) =>
   page
     .locator("orion-sleep-card .flow")
@@ -219,7 +253,7 @@ test("the pad and its dots move together in the correct direction for each activ
   await page.emulateMedia({ reducedMotion: "no-preference" });
   const cool = ["normal", "normal"],
     warm = ["reverse", "reverse"];
-  expect(await movement(page)).toEqual([cool, warm]);
+  expect(await movement(page)).toEqual([warm, cool]);
   await expect(action(page, "Alex power, target 68°F")).toHaveAttribute(
     "aria-description",
     "Cooling demand",
@@ -229,7 +263,7 @@ test("the pad and its dots move together in the correct direction for each activ
     "Heating demand",
   );
   const uninterrupted = await page.evaluate(() => {
-    const flow = card.shadowRoot.querySelector(".flow");
+    const flow = card.shadowRoot.querySelector("[data-pad=left] .flow");
     const start = flow.getAnimations({ subtree: true });
     update("humidity", "50");
     update("left", "heat_cool", { current_temperature: 71 });
@@ -239,19 +273,19 @@ test("the pad and its dots move together in the correct direction for each activ
   });
   expect(uninterrupted).toBe(true);
   await action(page, "Alex power, target 68°F").click();
-  expect(await movement(page)).toEqual([[], warm]);
+  expect(await movement(page)).toEqual([warm, []]);
   await expect(pad(page)).toHaveAttribute("data-tone", "inactive");
   await page.evaluate(() => update("right", "heat_cool", { temperature: 74 }));
   expect(await movement(page)).toEqual([[], []]);
   await expect(pad(page, "right")).toHaveAttribute("data-tone", "neutral");
   await page.evaluate(() => update("right", "heat_cool", { temperature: 73 }));
-  expect(await movement(page)).toEqual([[], cool]);
+  expect(await movement(page)).toEqual([cool, []]);
   await page.emulateMedia({ reducedMotion: "reduce" });
   expect(await movement(page)).toEqual([[], []]);
   await expect(pad(page, "right")).toHaveAttribute("data-tone", "cool");
   await expect(action(page, "Lower Sam temperature")).toBeEnabled();
   await page.emulateMedia({ reducedMotion: "no-preference" });
-  expect(await movement(page)).toEqual([[], cool]);
+  expect(await movement(page)).toEqual([cool, []]);
 });
 
 test("animates preheating on an empty bed only on the enabled side", async ({
@@ -262,7 +296,7 @@ test("animates preheating on an empty bed only on the enabled side", async ({
   await action(page, "Sam power, target 78°F").click();
   await action(page, "Bed details").click();
   await expect(zone(page, "right").locator(".occupancy")).toHaveText("Empty");
-  expect(await movement(page)).toEqual([[], ["reverse", "reverse"]]);
+  expect(await movement(page)).toEqual([["reverse", "reverse"], []]);
   await action(page, "Turn off both sides").click();
   expect(await movement(page)).toEqual([[], []]);
 });
@@ -298,7 +332,7 @@ test("stops motion without fresh running data and avoids flicker near the target
     update("left", "heat_cool", { current_temperature: 20.4 });
     update("right", "heat_cool", { current_temperature: 25 });
   });
-  expect(await movement(page)).toEqual([[], ["reverse", "reverse"]]);
+  expect(await movement(page)).toEqual([["reverse", "reverse"], []]);
   await page.evaluate(() =>
     update("left", "heat_cool", { current_temperature: 20.5 }),
   );
@@ -422,8 +456,8 @@ test("prevents guessing between beds and follows renamed entities", async ({
     card.setConfig({ device_id: "other", title: "Guest bed" }),
   );
   await expect(page.getByRole("heading", { name: "Guest bed" })).toBeVisible();
-  await expect(action(page, "Right power")).toBeDisabled();
-  await action(page, "Left power, target 68°F").click();
+  await expect(action(page, "Left power")).toBeDisabled();
+  await action(page, "Right power, target 68°F").click();
   expect(await published(page)).toEqual([
     {
       domain: "climate",
@@ -856,6 +890,64 @@ const openCurve = async (page, name = "Alex") => {
   await action(page, name + " temperature curve").click();
   await expect(editor(page)).toBeVisible();
 };
+
+test("aligns the bed, controls and curves from the foot without remapping entities", async ({
+  page,
+}) => {
+  await expect(page.locator(".zones h3")).toHaveText(["Sam", "Alex"]);
+  await page.evaluate(() => card.setConfig({ device_id: "demo" }));
+  await expect(page.locator(".zones h3")).toHaveText(["Left", "Right"]);
+  await page.locator("#scenario").selectOption({ label: "Left in bed" });
+  await expectPillow(page, "right", "occupied");
+  await expectPillow(page, "left", "empty");
+  await action(page, "Bed details").click();
+  await expect(zone(page, "right").locator(".occupancy")).toHaveText("In bed");
+  await action(page, "Left heart rate, 64 bpm").click();
+  await expect(page.getByRole("dialog")).toContainText(
+    "sensor.demo_right_heart",
+  );
+  await page.getByText("Done", { exact: true }).click();
+  await openCurve(page, "Left");
+  await expect(degree(page, "Bedtime")).toHaveValue("78");
+  await expect(action(page, "Left")).toHaveAttribute("aria-pressed", "true");
+  for (const attribute of ["pillow", "pad", "side", "plan", "choose"]) {
+    const positions = await page
+      .locator(`[data-${attribute}]`)
+      .evaluateAll(
+        (els, name) =>
+          els.map((el) => [el.dataset[name], el.getBoundingClientRect().x]),
+        attribute,
+      );
+    expect(
+      positions.map(([side]) => side),
+      attribute,
+    ).toEqual(["right", "left"]);
+    expect(positions[0][1], attribute).toBeLessThan(positions[1][1]);
+  }
+  await action(page, "Raise Early night temperature").click();
+  await action(page, "Save curve").click();
+  await action(page, "Close curve editor").click();
+  await action(page, "Left power, target 78°F").click();
+  await action(page, "Right power, target 68°F").click();
+  expect((await published(page)).map(({ data }) => data.entity_id)).toEqual([
+    "switch.demo_right_follow_curve",
+    "climate.demo_right",
+    "climate.demo_left",
+  ]);
+});
+
+test("keeps the right curve under the right control when the left curve is unavailable", async ({
+  page,
+}) => {
+  await page.evaluate(() => update("right_curve_phase", "unavailable"));
+  const remaining = action(page, "Alex temperature curve");
+  await expect(remaining).toBeVisible();
+  await expect(action(page, "Sam temperature curve")).toBeHidden();
+  const column = await zone(page).boundingBox();
+  expect((await remaining.boundingBox()).x).toBeGreaterThanOrEqual(column.x);
+  await remaining.click();
+  await expect(action(page, "Sam")).toBeDisabled();
+});
 
 test("updates the four-point chart, validates overnight order, and saves to one side", async ({
   page,
@@ -1377,13 +1469,85 @@ test("surfaces rejected saves, keeps a retryable draft, and resists duplicate su
   expect(await published(page)).toHaveLength(1);
 });
 
+test("reports reconnecting until the backend catches up without issuing a command", async ({
+  page,
+}) => {
+  const left = action(page, "Alex temperature curve");
+  await page.evaluate(() =>
+    update("left_curve_phase", "none", {
+      status: "reconnecting",
+      active: false,
+    }),
+  );
+  await expect(left).toHaveText("Reconnecting…");
+  await openCurve(page);
+  await expect(follow(page)).toHaveAccessibleDescription("Reconnecting…");
+  await expect(action(page, "Resume")).toBeHidden();
+  await expect(action(page, "Hold")).toBeHidden();
+  await page.evaluate(() => {
+    update("left", "heat_cool", { temperature: 66 });
+    update("left_curve_phase", "early_night", {
+      status: "following",
+      active: true,
+      planned_temperature: 18.89,
+      next_temperature: 20.56,
+      next_at: "2026-01-02T04:30:00.000Z",
+    });
+  });
+  await expect(follow(page)).toHaveAccessibleDescription("69° at 4:30 AM");
+  await expect(action(page, "Hold")).toBeEnabled();
+  await expect(zone(page).locator(".target")).toHaveText("66°F");
+  expect(await published(page)).toEqual([]);
+});
+
+test("keeps overrides visible and allows skipping or disabling Follow during an outage", async ({
+  page,
+}) => {
+  await page.locator("#scenario").selectOption("offline");
+  await openCurve(page);
+  await expect(follow(page)).toBeChecked();
+  await expect(follow(page)).toHaveAccessibleDescription("Reconnecting…");
+  await expect(action(page, "Resume")).toBeHidden();
+  await action(page, "Skip tonight").click();
+  await expect(follow(page)).toHaveAccessibleDescription("Skipped tonight");
+  await expect(action(page, "Resume")).toBeDisabled();
+  await action(page, "Sam").click();
+  await page.evaluate(() =>
+    update("right_curve_phase", "bedtime", {
+      status: "hold",
+      next_at: "2026-01-02T01:30:00.000Z",
+    }),
+  );
+  await expect(follow(page)).toHaveAccessibleDescription("Hold until 1:30 AM");
+  await page.evaluate(() =>
+    update("right_curve_phase", "none", {
+      status: "reconnecting",
+      next_at: null,
+    }),
+  );
+  await expect(follow(page)).toHaveAccessibleDescription("Reconnecting…");
+  await follow(page).click();
+  await expect(follow(page)).not.toBeChecked();
+  await expect(follow(page)).toBeDisabled();
+  await action(page, "Close curve editor").click();
+  await expect(action(page, "Alex temperature curve")).toHaveText(
+    "Skipped tonight",
+  );
+  await expect(action(page, "Sam temperature curve")).toHaveText("Curve off");
+  await expect(action(page, "Next change")).toBeDisabled();
+  expect((await published(page)).map(({ service }) => service)).toEqual([
+    "skip_tonight",
+    "turn_off",
+  ]);
+});
+
 test("remains editable while bed is offline and handles a disabled side sensor", async ({
   page,
 }) => {
   await page.locator("#scenario").selectOption("offline");
   await openCurve(page);
-  await expect(editor(page)).toContainText("Paused");
-  await expect(action(page, "Resume")).toBeDisabled();
+  await expect(editor(page)).toContainText("Reconnecting…");
+  await expect(action(page, "Resume")).toBeHidden();
   await action(page, "Raise Early night temperature").click();
   await action(page, "Save curve").click();
   expect((await published(page)).map((c) => c.service)).toEqual(["save_curve"]);

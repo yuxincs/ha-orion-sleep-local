@@ -7,7 +7,10 @@
 
   const TAG = "orion-sleep-card";
   const PLATFORM = "orion_sleep_local";
-  const SIDES = ["left", "right"];
+  // The artwork faces the pillows from the foot. Keep the hub's keys for
+  // entities, saved names and curves, but render in the viewer's order.
+  const SIDE_LABELS = { right: "Left", left: "Right" };
+  const SIDES = Object.keys(SIDE_LABELS);
   if (customElements.get(TAG)) return;
 
   // Match Home Assistant's registry metadata, even after users rename entities.
@@ -255,7 +258,7 @@
           ${icon("night")}<h2></h2>
           <button id="humidity" data-action="humidity">${icon("humidity")}<span></span></button>
           <button data-action="details" aria-label="Bed details" title="Bed details" aria-expanded="false"
-            aria-controls="humidity left-occupancy right-occupancy left-vitals right-vitals left-climate right-climate hub-controls">${icon("details")}${icon("up")}</button>
+            aria-controls="humidity right-occupancy left-occupancy right-vitals left-vitals right-climate left-climate hub-controls">${icon("details")}${icon("up")}</button>
         </header>
         ${artwork}
         <div class="notice" role="status" hidden></div>
@@ -387,12 +390,13 @@
 
     .plans { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; padding:0 var(--gap) 14px; margin:-6px auto 0; max-width:610px; }
     .plans button { gap:6px; padding-inline:4px; color:#d9dff4; background:#a9b4ff0b; font-size:13px; min-width:0; }
+    .plans button:last-child { grid-column:2; }
     .plans span, .night .sides span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
     .plans .icon { width:13px; height:13px; color:var(--muted); margin-left:-6px; }
     .plans .mini { color:var(--accent); width:38px; height:20px; flex:none; }
     .plans button[data-status=unconfigured] .mini, .plans button[data-status=off] .mini {color:var(--muted);}
     .plans button[data-status=hold],.plans button[data-status=paused] { background:#c7b9ff14; }
-    .plans button:is([data-status=hold],[data-status=paused],[data-status=skipped],[data-status=scheduled]) .mini { display:none; }
+    .plans button:is([data-status=hold],[data-status=paused],[data-status=skipped],[data-status=scheduled],[data-status=reconnecting]) .mini { display:none; }
     @container (max-width:424px) {
       .plans { padding-inline:12px; }
       .plans .mini {width:31px;}
@@ -922,6 +926,7 @@
         return next ? "Hold until " + next : "On hold";
       if (data.status === "skipped") return "Skipped tonight";
       if (data.status === "paused") return "Paused";
+      if (data.status === "reconnecting") return "Reconnecting…";
       if (data.status === "starting") return "Starting…";
       if (data.status === "scheduled") {
         const start = next ? "Starts at " + next : "Starts at bedtime";
@@ -941,12 +946,14 @@
       for (const side of SIDES) {
         const button = this.bar.querySelector("[data-plan=" + side + "]");
         button.hidden = !this.available(side);
+        const name = this.name(side);
+        const tab = this.$("[data-choose=" + side + "] span");
+        if (tab.textContent !== name) tab.textContent = name;
         this.$("[data-choose=" + side + "]").disabled =
           button.hidden || !!this.busy;
         if (button.hidden) continue;
         const info = this.data(side);
         const summary = this.summary(side);
-        const name = this.name(side);
         const tone = this.card.$("[data-side=" + side + "]").dataset.tone;
         const valid = validCurve(info.curve);
         const path = valid
@@ -959,8 +966,6 @@
         if (text.textContent !== summary) text.textContent = summary;
         label(button, name + " temperature curve");
         button.setAttribute("aria-description", summary);
-        const tab = this.$("[data-choose=" + side + "] span");
-        if (tab.textContent !== name) tab.textContent = name;
       }
       if (!this.dialog.open) return;
       if (!this.available(this.side)) {
@@ -1316,8 +1321,8 @@
       const labels = {
         device_id: "Orion bed",
         title: "Title",
-        left_name: "Left side",
-        right_name: "Right side",
+        left_name: SIDE_LABELS.left + " side",
+        right_name: SIDE_LABELS.right + " side",
         show_vitals: "Show heart and breathing rates",
       };
       return {
@@ -1627,17 +1632,16 @@
           ? (submitting ?? target)
           : target;
       const zone = this.$(`[data-side="${side}"]`);
-      const name =
-        this.config[side + "_name"]?.trim() ||
-        (side === "left" ? "Left" : "Right");
+      const name = this.config[side + "_name"]?.trim() || SIDE_LABELS[side];
       const button = (action) => this.buttons[side + "_" + action];
       const tone = this.tone(side, limits);
       zone.dataset.tone = tone;
       this.$(`[data-pad="${side}"]`).dataset.tone = tone;
       zone.querySelector("h3").textContent = name;
-      const occupancy = this.offline
-        ? undefined
-        : this.value(side + "_occupancy");
+      const sensor = this.offline ? undefined : this.state(side + "_occupancy");
+      const occupancy = sensor?.state;
+      const overlap =
+        occupancy === "unknown" && sensor.attributes?.possible_echo === true;
       // Occupancy describes the sensor location, independently of who owns
       // the side or whether its temperature control is running.
       const pillow = this.$(`[data-pillow="${side}"]`);
@@ -1648,16 +1652,23 @@
             ? "empty"
             : "unknown";
       const title = pillow.querySelector("title");
-      if (pillow.dataset.occupancy !== presence || !title.textContent) {
+      const description = overlap
+        ? "possible signal overlap"
+        : presence === "unknown"
+          ? "occupancy unavailable"
+          : presence;
+      const caption = SIDE_LABELS[side] + " side " + description;
+      if (pillow.dataset.occupancy !== presence)
         pillow.dataset.occupancy = presence;
-        title.textContent =
-          (side === "left" ? "Left" : "Right") +
-          " side " +
-          (presence === "unknown" ? "occupancy unavailable" : presence);
-      }
+      if (title.textContent !== caption) title.textContent = caption;
       const status = zone.querySelector(".occupancy");
-      status.textContent =
-        occupancy === "on" ? "In bed" : occupancy === "off" ? "Empty" : "";
+      status.textContent = overlap
+        ? "Signal overlap"
+        : occupancy === "on"
+          ? "In bed"
+          : occupancy === "off"
+            ? "Empty"
+            : "";
       status.hidden = !status.textContent;
       const temp = button("power");
       temp.disabled = !canPower;

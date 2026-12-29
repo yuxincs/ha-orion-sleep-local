@@ -11,18 +11,27 @@ Orion publishes an [HTTPS API](https://docs.orionsleep.com/api) and an [API and 
 | [tdickman’s hardware test](https://github.com/tdickman/orion-sleep-local-mqtt-home-assistant/blob/main/docs/live-test-report.md) and [sensor investigation](https://github.com/tdickman/orion-sleep-local-mqtt-home-assistant/blob/main/docs/sensor-investigation.md) | Observed command responses and limitations on 2.6.2. The temperature test used 19 and 19.5 °C. |
 | [Ember & Tide cutover](https://github.com/ncbudd/ember-tide/blob/main/docs/bed-cutover.md) and [local driver](https://github.com/ncbudd/ember-tide/blob/main/core/embertide/drivers/orion_mqtt.py) | Broker separation, idle frames, sensor cross-talk and malformed JSON handling. |
 
-This project tested writes **only in simulation**. The local 2.6.3 observation did not test commands, the physical side assignment, or the connection to Orion’s own servers. No personal frames are included here.
+The test suite exercises commands in simulation. A separate local session on 2.6.3 confirmed a right-side target and startup from live hub reports. This does not verify every command or the connection to Orion’s servers. No personal frames are included here.
 
 ## Messages
 
 | Topic | Sender | Payload |
 | --- | --- | --- |
 | `orion/<serial>/out` | Hub | JSON status report |
+| `orion/<serial>/historical/left`, `orion/<serial>/historical/right` | Hub | Per-side binary messages. The observed idle payload was `00 01 00` on both topics, QoS 0 with retain disabled. |
 | `orion/<serial>/in` | Home Assistant | One UTF-8 command, retain disabled. Manual controls use QoS 1 and curve commands use QoS 0. |
 
 Discovery listens to `orion/+/out` unless a serial is given. Runtime subscriptions name one bed. A report must have `type = status`, a matching serial in the topic and body, and a recognized zone, temperature or sensor field. Short online announcements and retained messages do not establish availability.
 
 The parser limits input to 64 KiB. If decoding fails, it handles bare `nan` or `inf` values and broken sensor version strings observed on earlier firmware. It ignores other unparseable reports.
+
+### Per-side history messages
+
+Two local recordings on firmware 2.6.3 showed the hub publishing a left/right pair roughly every 30.34 seconds while both sensors reported clear or idle. Consecutive pairs were exactly 57 live reports apart within each recording. The timing continued across a broker restart. The first ten accepted pairs all carried the same three bytes.
+
+The first observed pair arrived 30.7 seconds after hub boot. In the next live report, `sensors.sensor1LastHistoricalStatusLength` and `sensors.sensor2LastHistoricalStatusLength` changed from 0 to 5. That length differs from the three-byte MQTT payload size. Both sensors reported 0 for historical status and current duration throughout. An empty-history marker is plausible. The byte layout and behavior during a sleep session remain unverified.
+
+These are application messages. [MQTT 3.1.1 sections 3.12 and 4.3.1](https://docs.oasis-open.org/mqtt/mqtt/v3.1.1/os/mqtt-v3.1.1-os.html) specify that PINGREQ has no payload and QoS 0 PUBLISH requires no acknowledgment. The broker denied four pairs during the first recording. The hub sent another live report within 0.55 seconds of each denial on the same connection. The integration ignores both history topics for availability and sensor state.
 
 ### Status fields
 
@@ -60,7 +69,29 @@ All offsets are zero-based. Byte 3 equal to `0x13` marks a live report. Zero mar
 
 The integration requires a clock change after startup and three seconds of sustained occupancy before showing presence and vitals. Interleaved idle blocks hold the preceding report for up to ten seconds. An unchanged clock expires after 15 seconds even if MQTT reports keep arriving.
 
-When a newly detected side exactly matches the two valid rates of an established side, the integration withholds the second reading until the signals diverge. On simultaneous detection there is no reliable way to choose a side. Each reading identifies the sensor location.
+#### Side mapping
+
+Orion uses the sleeper’s left and right when lying on their back. The [community side guide](https://github.com/tdickman/orion-sleep-local-mqtt-home-assistant#entities-per-bed) describes the same convention. Home Assistant keeps those keys. The [dashboard](../README.md#3-add-the-dashboard-card) draws the bed from the foot facing the pillows.
+
+| Dashboard | Hub zone and HA side | Temperature | Sleep reports | Saved name |
+| --- | --- | --- | --- | --- |
+| Left | `right` | `temps.ib_right` | `sensor2` | `right_name` |
+| Right | `left` | `temps.ib_left` | `sensor1` | `left_name` |
+
+#### One sleeper, two signals
+
+[Community testing](https://github.com/tdickman/orion-sleep-local-mqtt-home-assistant/blob/main/docs/sensor-investigation.md) found that a single sleeper can generate valid reports on both pads. [Ember & Tide](https://github.com/ncbudd/ember-tide/blob/3989d3288d470e97b7949e4fe74566782a93e3ab/core/embertide/engine/presence.py#L322-L538) also checks for near matches.
+
+In one local replay, the second pad reported occupancy about a second after the first. Neither side had usable rates when the ordinary three-second confirmation finished. The signals later agreed intermittently. The filter showed one occupied side during the solo interval and recognized both after a second person joined, even though the second pad never reported empty between those events.
+
+The following thresholds are local heuristics. Heating, cooling and user-assigned names play no part in detection.
+
+1. When two fresh sensors change from empty to occupied within three seconds of each other, the earlier arrival takes priority. A tie or a startup snapshot gives no evidence of arrival order. The filter only compares samples after both sensor clocks advance.
+2. The later sensor has up to 15 seconds to acquire a usable pair of rates. A match requires differences of at most 4 beats/min and 3 breaths/min. A clearly different first pair or three initial misses allow normal confirmation.
+3. Continued suppression requires three matches within 90 seconds. After three minutes, at least 10% of valid pairs in the last three minutes must match. When at least 90% of three or more comparable pairs in the last minute differ by more than 10 beats/min or 4 breaths/min, both sides can confirm independently. The filter keeps only timestamps and comparison flags for this check.
+4. For a later arrival outside the three-second window, only an exact match of both rates against an established sleeper can delay confirmation. A new arrival more than two minutes later is independent. A clear report takes effect immediately. A missing, invalid or stale report ends the overlap check.
+
+During suspected overlap, the second occupancy entity is `unknown` with `possible_echo: true`. Its two rate sensors are also unknown. **Bed details** shows **Signal overlap**. Once the evidence ends, the second side must pass normal confirmation again. A sleeper can still be detected twice, and two people with similar signals can be mistaken for one. Avoid using these readings to count people.
 
 ## Implemented commands
 

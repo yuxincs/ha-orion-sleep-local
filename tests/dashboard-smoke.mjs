@@ -80,6 +80,8 @@ try {
     throw error;
   }
 
+  // The card faces the pillows. The fixture's Orion Left is on screen right.
+  await expect(card.locator(".zones h3")).toHaveText(["Left", "Right"]);
   const target = card.locator("[data-side=left] .target");
   const leftPad = card.locator("[data-pad=left]");
   const leftPillow = card.locator('svg.bed [data-pillow="left"]');
@@ -92,7 +94,7 @@ try {
     timeout: 9000,
   });
   await expect(rightPillow).toHaveAttribute("data-occupancy", "unknown");
-  const raise = control("Raise Left temperature");
+  const raise = control("Raise Right temperature");
   await expect(target).toHaveText("22°C");
   await raise.click();
   await expect(target).toHaveText("22.5°C");
@@ -104,18 +106,18 @@ try {
   // Edit the locally stored plan, then re-open it via HA state, not the draft.
   const editor = card.getByRole("dialog", { name: "Temperature curve" });
   const follow = editor.getByRole("switch", { name: "Follow curve" });
-  await control("Left temperature curve").click();
+  await control("Right temperature curve").click();
   await editor.getByLabel("Early night time").fill("00:45");
   await control("Lower Early night temperature").click();
   await control("Gradual").click();
   await control("Save curve").click();
   await expect(follow).toHaveAttribute("aria-checked", "false");
-  await expect(control("Left temperature curve")).toHaveAttribute(
+  await expect(control("Right temperature curve")).toHaveAttribute(
     "aria-description",
     "Curve off",
   );
   await control("Close curve editor").click();
-  await control("Left temperature curve").click();
+  await control("Right temperature curve").click();
   await expect(editor.getByLabel("Early night time")).toHaveValue("00:45");
   await expect(
     editor.getByRole("spinbutton", {
@@ -124,9 +126,9 @@ try {
     }),
   ).toHaveValue("22");
   await expect(control("Gradual")).toHaveAttribute("aria-pressed", "true");
-  await control("Right").click();
+  await control("Left").click();
   await control("Curve options").click();
-  await control("Copy from Left").click();
+  await control("Copy from Right").click();
   await control("Save curve").click();
   await expect(follow).toHaveAccessibleDescription(
     "Turns this side on at bedtime",
@@ -157,7 +159,7 @@ try {
   const dialog = page.getByRole("dialog").first();
   await expect(quiet).toBeHidden();
   await control("Bed details").click();
-  await control("Left climate controls").click();
+  await control("Right climate controls").click();
   await expect(dialog).toBeVisible();
   await expect(page.locator("more-info-climate")).toBeAttached();
   await page.keyboard.press("Escape");

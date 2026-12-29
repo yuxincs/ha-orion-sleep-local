@@ -4,7 +4,7 @@ This optional [Mosquitto 2.x](https://mosquitto.org/man/mosquitto-conf-5.html) e
 
 | Client | TCP port | Login | Can read | Can publish |
 | --- | --- | --- | --- | --- |
-| Orion hub | 1883 | Anonymous | `orion/+/in` | `orion/+/out` |
+| Orion hub | 1883 | Anonymous | `orion/+/in` | `orion/+/out`, `orion/+/historical/left`, `orion/+/historical/right` |
 | Home Assistant | 1884 | `homeassistant` | `orion/+/out` | `orion/+/in`, [`homeassistant/status`](https://www.home-assistant.io/integrations/mqtt/#birth-and-last-will-messages) |
 
 1. Copy this directory to the broker host. Both listeners initially bind to loopback. Restrict port 1883 to the hub’s reserved IP before changing the first `127.0.0.1` in `mosquitto.conf` to the broker’s private IPv4 address. Any client that reaches this port can submit bed readings.

@@ -118,9 +118,12 @@ def test_exact_echo_is_suppressed_until_signals_diverge() -> None:
     feed(bed, 3, sample(2, 5), sample(2))
     for t in range(4, 9):
         feed(bed, t, sample(t), sample(t))
-    assert bed.readings == {"left": Reading(), "right": Reading(True, 63, 14)}
+    assert bed.readings == {
+        "left": Reading(possible_echo=True),
+        "right": Reading(True, 63, 14),
+    }
     feed(bed, 9, sample(9, breathing=16), sample(9))
-    assert bed.readings["left"] == Reading()
+    assert bed.readings["left"] == Reading(possible_echo=True)
     feed(bed, 12, sample(12, breathing=16), sample(12))
     assert bed.readings["left"] == Reading(True, 63, 16)
 
@@ -133,3 +136,143 @@ def test_no_arbitrary_tie_breaker_for_simultaneous_detection() -> None:
         "left": Reading(True, 63, 14),
         "right": Reading(True, 63, 14),
     }
+
+
+def empty_bed() -> SleepSensors:
+    bed = SleepSensors()
+    for t in (0, 1):
+        feed(bed, t, sample(t, 5), sample(t, 5))
+    return bed
+
+
+@pytest.mark.parametrize("first,second", [("left", "right"), ("right", "left")])
+def test_one_arrival_triggers_both_pads_before_rates_are_ready(first, second) -> None:
+    bed = empty_bed()
+    for t in range(2, 220):
+        # One clock leads by a second. The second pad tracks the first
+        # approximately, with a noisy stretch during acquisition.
+        source = (
+            sample(t, heart=63 + t % 4)
+            if t >= 12
+            else Sample(bytes([t]), 0, None, None)
+        )
+        other = sample(t, 5) if t == 2 else Sample(bytes([t]), 0, None, None)
+        if t >= 13:
+            offset = 17 if 15 <= t < 48 else 2
+            other = sample(t, heart=63 + t % 4 + offset, breathing=15)
+        left, right = (source, other) if first == "left" else (other, source)
+        feed(bed, t, left, right)
+        if t >= 5:
+            assert bed.readings[first].occupied is True
+            assert bed.readings[second] == Reading(possible_echo=True)
+    feed(bed, 220, sample(220, 5), sample(220, 5))
+    assert bed.readings == {"left": Reading(False), "right": Reading(False)}
+
+
+def test_distinct_signals_or_an_arrival_tie_allow_both_sleepers() -> None:
+    for lag, heart in ((0, 63), (1, 82)):
+        bed = empty_bed()
+        for t in range(2, 7):
+            other = sample(t, 5) if t < 2 + lag else sample(t, heart=heart)
+            feed(bed, t, sample(t), other)
+        assert bed.readings == {
+            "left": Reading(True, 63, 14),
+            "right": Reading(True, heart, 14),
+        }
+
+
+def test_late_arrival_is_independent_even_if_rates_coincide() -> None:
+    bed = empty_bed()
+    for t in range(2, 135):
+        feed(bed, t, sample(t), sample(t, 5) if t < 130 else sample(t))
+    assert bed.readings["left"] == bed.readings["right"] == Reading(True, 63, 14)
+
+
+@pytest.mark.parametrize("startup", [False, True])
+def test_coincident_arrivals_with_different_tick_cadences_are_not_ordered(
+    startup,
+) -> None:
+    bed = SleepSensors() if startup else empty_bed()
+    for t in range(2, 10):
+        # Both pads detect together, but the right clock repeats at the
+        # confirmation boundary. A later confirmation isn't a later arrival.
+        feed(bed, t, sample(t), sample(4 if t == 5 else t))
+    assert bed.readings["left"] == bed.readings["right"] == Reading(True, 63, 14)
+
+
+def test_first_borderline_pair_does_not_rule_out_sensor_overlap() -> None:
+    bed = empty_bed()
+    feed(bed, 2, sample(2), sample(2, 5))
+    for t in range(3, 100):
+        feed(bed, t, sample(t), sample(t, heart=68 if t == 3 else 64))
+    assert bed.readings["right"] == Reading(possible_echo=True)
+
+
+def test_occasional_coincidences_cannot_hide_a_genuine_second_sleeper() -> None:
+    bed = empty_bed()
+    feed(bed, 2, sample(2), sample(2, 5))
+    for t in range(3, 80):
+        agree = t < 8 or t % 25 == 0
+        feed(bed, t, sample(t), sample(t, heart=64 if agree else 84))
+    assert bed.readings["right"] == Reading(True, 84, 14)
+
+
+def test_no_rates_cannot_hold_a_second_detection_indefinitely() -> None:
+    bed = empty_bed()
+    for t in range(2, 22):
+        raw = Sample(bytes([t]), 0, None, None)
+        feed(bed, t, raw, sample(t, 5) if t == 2 else raw)
+    assert bed.readings["right"] == Reading(True)
+
+
+@pytest.mark.parametrize(("heart", "breathing"), [(78, 15), (64, 21)])
+def test_sustained_difference_releases_a_confirmed_echo(heart, breathing) -> None:
+    bed = empty_bed()
+    feed(bed, 2, sample(2), sample(2, 5))
+    for t in range(3, 12):
+        feed(bed, t, sample(t), sample(t, heart=65))
+    assert bed.readings["right"] == Reading(possible_echo=True)
+    for t in range(12, 76):
+        feed(bed, t, sample(t), sample(t, heart=heart, breathing=breathing))
+    assert bed.readings["right"] == Reading(True, heart, breathing)
+    # A chance match later in the night must not hide a known second sleeper.
+    feed(bed, 76, sample(76), sample(76))
+    assert bed.readings["right"] == Reading(True, 63, 14)
+
+
+def test_one_matching_pair_repeated_on_mqtt_is_only_one_observation() -> None:
+    bed = empty_bed()
+    feed(bed, 2, sample(2), sample(2, 5))
+    for t in range(3, 10):
+        feed(bed, t, sample(t), sample(3, heart=65))
+    assert bed.readings["right"] == Reading(possible_echo=True)
+    for t in range(10, 98):
+        feed(bed, t, sample(t), sample(t, heart=68))
+    assert bed.readings["right"] == Reading(True, 68, 14)
+
+
+def test_echo_expires_when_only_moderate_differences_remain() -> None:
+    bed = empty_bed()
+    feed(bed, 2, sample(2), sample(2, 5))
+    for t in range(3, 200):
+        feed(bed, t, sample(t), sample(t, heart=65 if t < 10 else 68))
+    assert bed.readings["right"] == Reading(True, 68, 14)
+
+
+@pytest.mark.parametrize("loss", [None, "idle", "empty", "unknown"])
+def test_leading_sensor_loss_cannot_leave_the_other_side_masked(loss) -> None:
+    bed = empty_bed()
+    feed(bed, 2, sample(2), sample(2, 5))
+    for t in range(3, 9):
+        feed(bed, t, sample(t), sample(t, heart=65))
+    assert bed.readings["right"] == Reading(possible_echo=True)
+    for t in range(9, 25):
+        left = (
+            sample(t, 5)
+            if loss == "empty"
+            else sample(t, 1)
+            if loss == "unknown"
+            else loss
+        )
+        feed(bed, t, left, sample(t, heart=65))
+    assert bed.readings["right"] == Reading(True, 65, 14)

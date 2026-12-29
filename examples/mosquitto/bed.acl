@@ -1,2 +1,4 @@
 topic write orion/+/out
+topic write orion/+/historical/left
+topic write orion/+/historical/right
 topic read orion/+/in
