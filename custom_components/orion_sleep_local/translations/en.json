@@ -57,14 +57,19 @@
   "options": {
     "step": {
       "init": {
-        "title": "Sleep sensors",
+        "title": "Occupancy and power",
         "data": {
-          "swap_sleep_sensors": "Swap sleep sensors"
+          "swap_sleep_sensors": "Swap sleep sensors",
+          "auto_off_delay": "Shutoff delay"
         },
         "data_description": {
-          "swap_sleep_sensors": "If the wrong pillow shows occupied, switch left and right occupancy, heart rate and breathing rate. Temperature controls and curves stay in place."
+          "swap_sleep_sensors": "Switch left and right occupancy, heart rate and breathing rate. Temperature controls and curves stay in place.",
+          "auto_off_delay": "With Follow occupancy on, both sides turn off after the bed stays empty for this long. Active curves postpone the countdown until wake-up."
         }
       }
+    },
+    "error": {
+      "whole_seconds": "Enter a whole number of seconds."
     }
   },
   "entity": {
@@ -73,6 +78,7 @@
       "right": { "name": "Right side" }
     },
     "switch": {
+      "follow_occupancy": { "name": "Follow occupancy" },
       "left_follow_curve": { "name": "Follow left curve" },
       "right_follow_curve": { "name": "Follow right curve" },
       "quiet_mode": { "name": "Quiet mode" }

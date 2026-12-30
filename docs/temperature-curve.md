@@ -43,11 +43,15 @@ The profile lives in Home Assistant. The [local protocol](protocol.md#implemente
 
 The integration schedules [one timer](https://contributors.home-assistant.io/core/integrations/events/#time) for each side's next change. It never polls. Editing the curve replaces the pending timer. Enabling a saved curve during an active night applies the current target if the side is already on. An off side waits for the next bedtime, even if you enable it a minute after bedtime. Turning on an already enabled Follow switch respects holds and skips.
 
-Only the bedtime timer can start an off side. A start requires recent reports with clear fault, safety and water checks. If both sides are due together, the integration sets both targets in one command. It waits for confirmation before turning on a stopped hub. If shared power might also start an unscheduled side, the integration blocks the start. Check the settings and use **Both off** to clear both sides before retrying. Reconnecting never replays a missed start.
+Within a curve, only the bedtime timer can start an off side. A start requires recent reports with clear fault, safety and water checks. If both sides are due together, the integration sets both targets in one command. It waits for confirmation before turning on a stopped hub. If shared power might also start an unscheduled side, the integration blocks the start. Check the settings and use **Bed settings → Turn off both sides** to clear both sides before retrying. Reconnecting never replays a missed start.
+
+The [Follow occupancy switch](../README.md#follow-occupancy) applies to the whole bed. Bedtime starts each scheduled side regardless of occupancy. While a curve is running, including during a hold, occupancy changes leave its targets and power alone. If the last person leaves at 6:45 AM and the last active curve wakes at 7 AM, the default 30-second countdown starts at 7 AM. If anyone returns before 7:00:30, the bed stays on.
+
+Near bedtime the schedule takes priority. The integration leaves 20 seconds per command for the hub to reply. It defers shutoff if bedtime is within 20 seconds and leaves startup to the curve if there is too little time to finish it first (up to 40 seconds for two commands). Skipping a curve leaves **Follow occupancy** unchanged.
 
 Times use Home Assistant's configured time zone. A repeated local time runs on its first occurrence. A missing time moves forward to the first valid instant. If several points coincide, the last one wins. Changing the configured time zone pauses active plans.
 
-## Upgrading to 0.6
+## After an update
 
 Restart Home Assistant and refresh the dashboard. Your saved points, curve shape and Follow switch settings carry over. As after any restart, enabled curves start paused. Review the time and target for each side. Tap **Resume** to allow automatic bedtime starts or turn off **Follow curve** to keep the saved plan disabled. If you previously set up separate routines for power or temperature changes, disable any that would conflict. The integration leaves existing Home Assistant routines untouched.
 

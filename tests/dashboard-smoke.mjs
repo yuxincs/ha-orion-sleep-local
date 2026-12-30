@@ -155,28 +155,49 @@ try {
   await expect(target).toHaveText("22.5°C");
   await expect(flow).toBeVisible();
 
-  const quiet = control("Quiet mode");
+  const settingsButton = control("Bed settings");
+  const settings = card.getByRole("dialog", { name: "Bed settings" });
+  const quiet = settings.getByRole("switch", { name: "Quiet mode" });
+  const followBed = settings.getByRole("switch", { name: "Follow occupancy" });
   const dialog = page.getByRole("dialog").first();
-  await expect(quiet).toBeHidden();
+  await expect(settings).toBeHidden();
+  await settingsButton.click();
+  await expect(settings).toBeVisible();
+  await expect(quiet).not.toBeChecked();
+  await expect(followBed).not.toBeChecked();
+  await expect(followBed).toHaveAccessibleDescription(/30 seconds/);
+  await followBed.click();
+  await expect(followBed).toBeChecked();
+  await control("Close bed settings").click();
+  await expect(settings).toBeHidden();
   await control("Bed details").click();
+  await expect(card.getByRole("switch", { name: "Quiet mode" })).toBeHidden();
+  await expect(
+    card.getByRole("switch", { name: "Follow occupancy" }),
+  ).toBeHidden();
   await control("Right climate controls").click();
   await expect(dialog).toBeVisible();
   await expect(page.locator("more-info-climate")).toBeAttached();
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
+  await settingsButton.click();
+  await expect(followBed).toBeChecked();
   await quiet.click();
-  await expect(quiet).toHaveAttribute("aria-pressed", "true");
+  await expect(quiet).toBeChecked();
   await control("Turn off both sides").click();
   await expect(target).toHaveAttribute("aria-pressed", "false");
   await expect(flow).toBeHidden();
   await expect(leftPillow).toHaveAttribute("data-occupancy", "occupied");
   await expect(rightPillow).toHaveAttribute("data-occupancy", "empty");
   await control("Hub light, color and brightness").click();
+  await expect(settings).toBeHidden();
   await expect(dialog).toBeVisible();
+  await expect(page.locator("more-info-light")).toBeAttached();
   await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
 
-  // Correct only the sleep sensors in the bed's Home Assistant options.
-  const setSensorSwap = async (enabled) => {
+  // Check the defaults on first open, then the saved settings on the second.
+  const setBedOptions = async (enabled) => {
     await page.goto(
       new URL("/config/integrations/integration/orion_sleep_local", url).href,
     );
@@ -185,16 +206,28 @@ try {
     await expect(swap).toBeChecked({ checked: !enabled });
     await swap.press("Space");
     await expect(swap).toBeChecked({ checked: enabled });
+    const delay = page.getByRole("spinbutton", { name: "Shutoff delay" });
+    await expect(delay).toHaveValue(enabled ? "30" : "45");
+    await delay.fill(enabled ? "45" : "30");
+    await delay.press("Tab");
     await page.getByRole("button", { name: "Submit", exact: true }).click();
-    await expect(swap).toBeHidden();
+    await expect(delay).toBeHidden();
     await page.goto(url.href);
   };
-  await setSensorSwap(true);
+  await setBedOptions(true);
   await expect(rightPillow).toHaveAccessibleName("Left side occupied");
   await expect(leftPillow).toHaveAccessibleName("Right side empty");
   await expect(target).toHaveText("22.5°C");
   await control("Bed details").click();
   await expect(control("Left heart rate, 68 bpm")).toBeVisible();
+  await settingsButton.click();
+  await expect(followBed).toBeChecked();
+  await expect(followBed).toHaveAccessibleDescription(/45 seconds/);
+  await followBed.press("Space");
+  await expect(followBed).not.toBeChecked();
+  await page.keyboard.press("Escape");
+  await expect(settings).toBeHidden();
+  await expect(settingsButton).toBeFocused();
 
   const button = (name) => page.getByRole("button", { name, exact: true });
   const vitals = page
@@ -238,12 +271,41 @@ try {
   await expect(target).toHaveText("22.5°C");
 
   // With HA Left occupied, the left pillow and details must follow it.
-  await setSensorSwap(false);
+  await setBedOptions(false);
   await expect(rightPillow).toHaveAccessibleName("Left side occupied");
   await expect(leftPillow).toHaveAccessibleName("Right side empty");
   await control("Bed details").click();
   await expect(control("Left heart rate, 68 bpm")).toBeVisible();
   await expect(control("Right power, target 22.5°C")).toBeVisible();
+  await settingsButton.click();
+  await expect(followBed).not.toBeChecked();
+  await expect(followBed).toHaveAccessibleDescription(/30 seconds/);
+  await control("Close bed settings").click();
+
+  // The native device control and the card must follow the same switch.
+  const device = new URL("/config/devices/device/" + process.argv[3], url);
+  await page.goto(device.href);
+  const controls = page.locator("ha-card").filter({
+    has: page.getByRole("heading", { name: "Controls", exact: true }),
+  });
+  const toggle = controls
+    .locator("hui-toggle-entity-row")
+    .filter({ hasText: "Follow occupancy" })
+    .locator("ha-entity-toggle");
+  const native = toggle.getByRole("switch");
+  await expect(native).toBeVisible();
+  await expect(native).not.toBeChecked();
+  await toggle.click();
+  await expect(native).toBeChecked();
+  await page.goto(url.href);
+  await settingsButton.click();
+  await expect(followBed).toBeChecked();
+  await followBed.click();
+  await expect(followBed).not.toBeChecked();
+  await control("Close bed settings").click();
+  await page.goto(device.href);
+  await expect(native).toBeVisible();
+  await expect(native).not.toBeChecked();
 } finally {
   await browser.close();
 }

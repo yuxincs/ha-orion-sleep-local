@@ -8,6 +8,7 @@ from pathlib import Path
 from homeassistant.components import onboarding
 from homeassistant.components.lovelace.const import LOVELACE_DATA
 from homeassistant.core import callback
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.storage import Store
 from homeassistant.setup import async_setup_component
@@ -65,10 +66,13 @@ async def test_dashboard(hass, hass_client_no_auth, hass_owner_user, local_auth,
     report()
     await hass.async_block_till_done()
 
+    switch = er.async_get(hass).async_get(hub.entity("switch", "follow_occupancy"))
+    assert switch.device_id
     runner = await asyncio.create_subprocess_exec(
         "node",
         Path(__file__).with_name("dashboard-smoke.mjs"),
         str(url),
+        switch.device_id,
         stdin=asyncio.subprocess.PIPE,
     )
     stop_reporting = async_track_time_interval(hass, report, timedelta(seconds=1))

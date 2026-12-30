@@ -13,8 +13,9 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from paho.mqtt.subscribeoptions import SubscribeOptions
 from pytest_homeassistant_custom_component.common import MockConfigEntry
+from test_homeassistant import sensor
 
-from custom_components.orion_sleep_local.const import DOMAIN
+from custom_components.orion_sleep_local.const import CONF_AUTO_OFF_DELAY, DOMAIN
 
 HOST = "127.0.0.1"
 
@@ -155,3 +156,52 @@ async def test_bedtime_round_trip(hass: HomeAssistant, loopback) -> None:
     assert hass.states.get(left).state == "heat_cool"
     assert hass.states.get(left).attributes["temperature"] == 19.5
     assert bed.data.zones["right"].enabled is False
+
+
+async def test_occupancy_power_round_trip(hass: HomeAssistant, loopback, monkeypatch):
+    """A departure and return use unretained QoS 0 and both reported targets."""
+    entry, hub, left = loopback
+    monkeypatch.setattr("custom_components.orion_sleep_local.sleep.OCCUPANCY_DELAY", 0)
+    hass.config_entries.async_update_entry(entry, options={CONF_AUTO_OFF_DELAY: 1})
+    switch = er.async_get(hass).async_get_entity_id(
+        "switch", DOMAIN, "SIM123_follow_occupancy"
+    )
+    assert switch is not None
+    await hass.services.async_call(
+        "switch", "turn_on", {"entity_id": switch}, blocking=True
+    )
+    await hass.async_block_till_done()
+    async with asyncio.timeout(5):
+        await _report_until_ready(hass, hub, left, running=True)
+        report = json.loads(_status(22))
+        report["tec"]["right"]["control_enabled"] = True
+        for tick, (a, b) in enumerate(((0, 0), (0, 0), (5, 0), (5, 5))):
+            report["sensors"] = {"sensor1": sensor(tick, a), "sensor2": sensor(tick, b)}
+            await hub.publish("orion/SIM123/out", json.dumps(report), qos=0)
+        command = await anext(hub.messages)
+        assert command.payload == b"CLEAR BOTH"
+        assert command.qos == 0
+        assert not command.retain
+        report["system_state"] = "SYSTEM_OFF"
+        for zone in report["tec"].values():
+            zone["control_enabled"] = False
+        await hub.publish("orion/SIM123/out", json.dumps(report), qos=0)
+        await hass.async_block_till_done()
+        assert hass.states.get(left).state == "off"
+        assert entry.runtime_data.data.zones["right"].enabled is False
+
+        report["sensors"]["sensor1"] = sensor(4, 0)
+        await hub.publish("orion/SIM123/out", json.dumps(report), qos=0)
+        for payload in (b"SET BOTH 22 24", b"SYSTEM ON"):
+            command = await anext(hub.messages)
+            assert command.payload == payload
+            assert command.qos == 0
+            assert not command.retain
+            for zone in report["tec"].values():
+                zone["control_enabled"] = True
+            if payload == b"SYSTEM ON":
+                report["system_state"] = "SYSTEM_ON"
+            await hub.publish("orion/SIM123/out", json.dumps(report), qos=0)
+        await hass.async_block_till_done()
+    assert hass.states.get(left).state == "heat_cool"
+    assert entry.runtime_data.data.zones["right"].enabled is True

@@ -66,6 +66,25 @@ def test_transient_pulse_and_frozen_clock_cannot_confirm_presence() -> None:
     assert bed.readings["left"] == Reading(False)
 
 
+def test_whole_bed_presence_during_arrival_and_sensor_timeout() -> None:
+    bed = SleepSensors()
+    feed(bed, 0, sample(0, 5), sample(0, 5))
+    assert bed.presence(0) == "unknown"
+    feed(bed, 1, sample(1, 5), sample(1, 5))
+    assert bed.presence(1) == "empty"
+    feed(bed, 2, sample(2), sample(2, 5))
+    assert bed.readings["left"] == Reading(False)
+    assert bed.presence(2) == "arriving"
+    feed(bed, 3, sample(3, 5), sample(3, 5))
+    feed(bed, 4, "idle", sample(4, 5))
+    assert bed.presence(12.9) == "empty"
+    assert bed.presence(13) == "unknown"
+    feed(bed, 14, None, sample(5))
+    feed(bed, 17, None, sample(6))
+    assert bed.presence(17) == "occupied"
+    assert bed.presence(32) == "unknown"
+
+
 @pytest.mark.parametrize("code", [1, 255, 88])
 def test_unknown_status_clears_vitals_and_resets_confirmation(code: int) -> None:
     bed = SleepSensors()

@@ -13,7 +13,7 @@ from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.event import async_track_point_in_utc_time
 from homeassistant.util import dt as dt_util
 
-from .const import DOMAIN, SIDES
+from .const import COMMAND_TIMEOUT, DOMAIN, PUBLISH_TIMEOUT, SIDES
 from .curve import Curve, Snapshot
 from .protocol import Status
 
@@ -96,6 +96,7 @@ class CurveManager:
         self._plans = {side: _Plan() for side in SIDES}
         self._views: dict[str, CurveView] = {}
         self._closed = False
+        self._starting_bedtime = False
         saved = entry.options.get(_OPTIONS, {})
         for side in SIDES:
             item = saved.get(side) if isinstance(saved, dict) else None
@@ -143,6 +144,16 @@ class CurveManager:
 
     def view(self, side: str) -> CurveView:
         return self._views[side]
+
+    def reserves_power(self, commands: int = 1) -> bool:
+        """Leave time for each occupancy command to finish before bedtime."""
+        window = timedelta(seconds=commands * (PUBLISH_TIMEOUT + COMMAND_TIMEOUT))
+        return self._starting_bedtime or any(
+            view.attributes["active"]
+            or view.attributes["status"] == "starting"
+            or (view.next_at is not None and view.next_at <= dt_util.utcnow() + window)
+            for view in self._views.values()
+        )
 
     @callback
     def close(self, _event: Event | None = None) -> None:
@@ -216,6 +227,7 @@ class CurveManager:
 
     def _changed(self, side: str) -> None:
         self._refresh(side)
+        self.bed.occupancy_power.update_timer()
         self.bed.async_update_listeners()
 
     def _refresh(self, side: str, status: Status | None = None) -> None:
@@ -356,6 +368,7 @@ class CurveManager:
                 )
             )
 
+        self._starting_bedtime = True
         try:
             await self.bed.start_curve_sides(
                 {key: snapshot.target for key, snapshot in starts.items()}, valid
@@ -367,6 +380,9 @@ class CurveManager:
                     plan.paused = True
                     self._changed(key)
             raise
+        finally:
+            self._starting_bedtime = False
+            self.bed.occupancy_power.update_timer()
 
     def _skip(self, side: str, *, upcoming: bool) -> None:
         """An explicit skip before bedtime applies to the upcoming night."""

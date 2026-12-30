@@ -2,6 +2,7 @@
 
 from collections import deque
 from dataclasses import dataclass, field
+from typing import Literal
 
 from .const import OCCUPANCY_DELAY, SENSOR_TIMEOUT, SIDES
 from .protocol import OCCUPIED_CODES, Report, Sample, Status
@@ -12,6 +13,7 @@ ACQUISITION_WINDOW = 90
 ECHO_WINDOW = 180
 SEPARATION_WINDOW = 60
 MAX_ECHO_ONSET = 120
+type Presence = Literal["empty", "arriving", "occupied", "unknown"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -182,6 +184,26 @@ class SleepSensors:
     @property
     def readings(self) -> dict[str, Reading | None]:
         return {side: tracker.reading for side, tracker in self._sides.items()}
+
+    def presence(self, now: float) -> Presence:
+        """One confirmed sleeper is enough. Absence needs two live clear pads."""
+        state: Presence = "empty"
+        for tracker in self._sides.values():
+            reading = tracker.reading
+            deadline = tracker.deadline
+            if (
+                deadline is None
+                or now >= deadline
+                or reading is None
+                or reading.occupied is None
+            ):
+                state = "unknown"
+            elif reading.occupied:
+                return "occupied"
+            elif tracker.since is not None and state == "empty":
+                # The entity still says empty during the arrival debounce.
+                state = "arriving"
+        return state
 
     @property
     def deadline(self) -> float | None:

@@ -11,6 +11,10 @@ const source = fileURLToPath(
 const action = (page, name) => page.getByRole("button", { name, exact: true });
 const zone = (page, side = "left") => page.locator(`[data-side="${side}"]`);
 const published = (page) => page.evaluate(() => calls);
+const bedSettings = (page) =>
+  page.getByRole("dialog", { name: "Bed settings", exact: true });
+const quietMode = (page) =>
+  bedSettings(page).getByRole("switch", { name: "Quiet mode" });
 
 test.beforeEach(async ({ page }) => {
   await page.route(/^https?:/, (route) => route.abort());
@@ -102,33 +106,120 @@ test("registers once, offers a native visual form and selects this integration o
   expect(await published(page)).toEqual([]);
 });
 
-test("keeps secondary controls behind one accessible disclosure", async ({
+test("keeps live readings separate from the bed settings popup", async ({
   page,
 }) => {
   const details = action(page, "Bed details");
   const extras = page.locator(
-    "orion-sleep-card :is(.vitals,.occupancy,footer,#humidity,.measured button):visible",
+    "orion-sleep-card :is(.vitals,.occupancy,#humidity,.measured button):visible",
   );
   await expect(details).toHaveAttribute("aria-expanded", "false");
   await expect(extras).toHaveCount(0);
-  await expect(page.locator("orion-sleep-card button:visible")).toHaveCount(9);
+  await expect(page.locator("orion-sleep-card button:visible")).toHaveCount(10);
   await details.press("Enter");
   await expect(details).toHaveAttribute("aria-expanded", "true");
-  await expect(extras).toHaveCount(8);
+  await expect(extras).toHaveCount(7);
   await page.evaluate(() => update("humidity", "51"));
   await expect(action(page, "Room humidity, 51%")).toBeVisible();
-  await action(page, "Quiet mode").focus();
+  await expect(quietMode(page)).toBeHidden();
+  const gear = action(page, "Bed settings");
+  await expect(gear).toHaveAttribute("aria-haspopup", "dialog");
+  await gear.press("Enter");
+  await expect(bedSettings(page)).toBeVisible();
+  await quietMode(page).focus();
+  await page.keyboard.press("Escape");
+  await expect(bedSettings(page)).toBeHidden();
+  await expect(gear).toBeFocused();
+  await expect(details).toHaveAttribute("aria-expanded", "true");
   await page.keyboard.press("Escape");
   await expect(details).toBeFocused();
   await expect(details).toHaveAttribute("aria-expanded", "false");
   await expect(extras).toHaveCount(0);
   await page.locator("#scenario").selectOption("fault");
   await expect(page.getByRole("status")).toHaveText("Safety fault");
-  await details.click();
+  await gear.click();
+  await expect(bedSettings(page).getByRole("status")).toHaveText(
+    "Safety fault",
+  );
   await expect(action(page, "Turn off both sides")).toBeEnabled();
-  await details.click();
+  await page.mouse.click(4, 4);
+  await expect(bedSettings(page)).toBeHidden();
+  await expect(gear).toBeFocused();
   await expect(extras).toHaveCount(0);
   expect(await published(page)).toEqual([]);
+});
+
+test("bed settings fit narrow and short screens without moving the card", async ({
+  page,
+}) => {
+  const gear = action(page, "Bed settings");
+  const modal = bedSettings(page);
+  const cardHeight = () =>
+    page
+      .locator("orion-sleep-card")
+      .evaluate((el) => el.getBoundingClientRect().height);
+  for (const [width, height] of [
+    [300, 620],
+    [390, 700],
+    [620, 280],
+  ]) {
+    await page.setViewportSize({ width, height });
+    const before = await cardHeight();
+    await gear.click();
+    await expect(modal).toBeVisible();
+    const fits = await modal.evaluate((el) => {
+      const rect = el.getBoundingClientRect();
+      return (
+        rect.left >= 0 &&
+        rect.right <= innerWidth &&
+        rect.top >= 0 &&
+        rect.bottom <= innerHeight &&
+        el.scrollWidth <= el.clientWidth + 1 &&
+        [...el.querySelectorAll("button")].every(
+          (item) => !item.offsetHeight || item.offsetHeight >= 40,
+        )
+      );
+    });
+    expect(fits, `${width}×${height}`).toBe(true);
+    await action(page, "Turn off both sides").scrollIntoViewIfNeeded();
+    await expect(action(page, "Turn off both sides")).toBeInViewport();
+    await action(page, "Close bed settings").click();
+    await expect(modal).toBeHidden();
+    await expect(gear).toBeFocused();
+    expect(await cardHeight()).toEqual(before);
+  }
+  expect(await published(page)).toEqual([]);
+});
+
+test("a failed settings action stays visible and leaves the reported state intact", async ({
+  page,
+}) => {
+  await page.evaluate(() => {
+    card.hass = {
+      ...hass,
+      callService: (domain, service, data) =>
+        new Promise((resolve, reject) => {
+          calls.push({ domain, service, data });
+          window.failSettings = () =>
+            reject({ message: "Could not change <quiet>" });
+        }),
+    };
+  });
+  await action(page, "Bed settings").click();
+  const quiet = quietMode(page);
+  await quiet.click();
+  await expect(quiet).toBeDisabled();
+  await expect(quiet).toHaveAttribute("aria-busy", "true");
+  await page.evaluate(() => window.failSettings());
+  const alert = bedSettings(page).getByRole("alert");
+  await expect(alert).toHaveText("Could not change <quiet>");
+  await expect(quiet).toBeEnabled();
+  await expect(quiet).toBeChecked();
+  await action(page, "Dismiss").click();
+  await expect(alert).toBeHidden();
+  await page.evaluate(() => card.setConfig({ device_id: "different-bed" }));
+  await expect(bedSettings(page)).toBeHidden();
+  expect(await published(page)).toHaveLength(1);
 });
 
 const pad = (page, side = "left") => page.locator('[data-pad="' + side + '"]');
@@ -378,6 +469,7 @@ test("animates preheating on an empty bed only on the enabled side", async ({
   await action(page, "Bed details").click();
   await expect(zone(page, "right").locator(".occupancy")).toHaveText("Empty");
   expect(await movement(page)).toEqual([["reverse", "reverse"], []]);
+  await action(page, "Bed settings").click();
   await action(page, "Turn off both sides").click();
   expect(await movement(page)).toEqual([[], []]);
 });
@@ -688,11 +780,6 @@ test("switches sides explicitly, opens native details, toggles quiet and turns b
     "false",
   );
   await action(page, "Bed details").click();
-  await action(page, "Quiet mode").click();
-  await expect(action(page, "Quiet mode")).toHaveAttribute(
-    "aria-pressed",
-    "false",
-  );
   for (const [name, id] of [
     ["Alex heart rate, 58 bpm", "sensor.demo_left_heart"],
     ["Sam climate controls", "climate.demo_right"],
@@ -702,11 +789,23 @@ test("switches sides explicitly, opens native details, toggles quiet and turns b
     await expect(page.getByRole("dialog")).toContainText(id);
     await page.getByText("Done", { exact: true }).click();
   }
+  await action(page, "Bed settings").click();
+  await expect(quietMode(page)).toBeChecked();
+  await quietMode(page).click();
+  await expect(quietMode(page)).not.toBeChecked();
+  await expect(
+    action(page, "Hub light, color and brightness"),
+  ).toHaveAccessibleDescription("63%");
   await action(page, "Hub light, color and brightness").click();
+  await expect(bedSettings(page)).toBeHidden();
   await expect(page.getByRole("dialog")).toContainText("Hub light");
   await page.locator("#dimmer").press("Home");
   await expect(page.locator(".lamp")).toHaveCSS("opacity", "0");
   await page.getByText("Done", { exact: true }).click();
+  await action(page, "Bed settings").click();
+  await expect(
+    action(page, "Hub light, color and brightness"),
+  ).toHaveAccessibleDescription("Off");
   await action(page, "Turn off both sides").click();
   await expect(action(page, "Turn off both sides")).toBeDisabled();
   expect(await published(page)).toEqual([
@@ -733,11 +832,61 @@ test("switches sides explicitly, opens native details, toggles quiet and turns b
   ]);
 });
 
+test("one Follow occupancy switch controls the whole bed even when the hub is offline", async ({
+  page,
+}) => {
+  const follow = page.getByRole("switch", { name: "Follow occupancy" });
+  await expect(follow).toBeHidden();
+  await action(page, "Bed settings").click();
+  await expect(follow).not.toBeChecked();
+  await expect(follow).toHaveAccessibleDescription(/30 seconds/);
+  await follow.click();
+  await expect(follow).toBeChecked();
+  await page.evaluate(() => {
+    update("follow_occupancy", "on", { auto_off_delay: 1 });
+    for (const key of ["left", "right", "system", "humidity"])
+      update(key, "unavailable");
+  });
+  await expect(bedSettings(page).getByRole("status")).toHaveText("Bed offline");
+  await expect(quietMode(page)).toBeDisabled();
+  await expect(action(page, "Hub light, color and brightness")).toBeDisabled();
+  await expect(action(page, "Turn off both sides")).toBeDisabled();
+  await expect(follow).toHaveAccessibleDescription(/1 second after/);
+  await follow.press("Space");
+  await expect(follow).not.toBeChecked();
+  await page.evaluate(() => {
+    card.hass = { ...hass, connected: false };
+  });
+  await expect(follow).toBeDisabled();
+  expect(await published(page)).toEqual(
+    ["turn_on", "turn_off"].map((service) => ({
+      domain: "switch",
+      service,
+      data: { entity_id: "switch.demo_follow_occupancy" },
+    })),
+  );
+});
+
+test("hides the occupancy switch if its entity is missing", async ({
+  page,
+}) => {
+  await action(page, "Bed settings").click();
+  await page.evaluate(() => {
+    const entities = { ...hass.entities };
+    delete entities[ids.follow_occupancy];
+    card.hass = { ...hass, entities };
+  });
+  await expect(
+    page.getByRole("switch", { name: "Follow occupancy" }),
+  ).toBeHidden();
+  await expect(quietMode(page)).toBeEnabled();
+});
+
 test("can clear an enabled side while the shared hub is off", async ({
   page,
 }) => {
   await page.locator("#scenario").selectOption("empty");
-  await action(page, "Bed details").click();
+  await action(page, "Bed settings").click();
   const clear = action(page, "Turn off both sides");
   await expect(clear).toBeDisabled();
   await page.evaluate(() => update("left", "off", { control_enabled: true }));
@@ -773,12 +922,14 @@ test("suppresses stale readings, reports faults and permits stopping", async ({
   await expect(action(page, "Raise Alex temperature")).toBeDisabled();
   await action(page, "Alex power, target 68°F").click();
   await expect(action(page, "Alex power, target 68°F")).toBeDisabled();
+  await action(page, "Bed settings").click();
   await expect(action(page, "Turn off both sides")).toBeEnabled();
+  await action(page, "Close bed settings").click();
   await page.locator("#scenario").selectOption("offline");
   await expect(page.getByRole("status")).toHaveText("Bed offline");
   await expect(
     page.locator(
-      "orion-sleep-card button:enabled:visible:not([data-action=details],[data-plan])",
+      "orion-sleep-card button:enabled:visible:not([data-action=details],[data-action=settings],[data-plan])",
     ),
   ).toHaveCount(0);
   await expect(zone(page)).not.toContainText("68");
@@ -837,6 +988,7 @@ test("drops delayed taps across a status change, reconfiguration, disconnection 
   await page.evaluate(() => {
     card.buttons.left_plus.click();
     card.buttons.right_plus.click();
+    card.buttons.settings.click();
     card.buttons.turn_off_both.click();
   });
   await page.clock.fastForward(500);

@@ -17,6 +17,7 @@
       "check_water": { "default": "mdi:water", "state": { "on": "mdi:water-alert" } }
     },
     "switch": {
+      "follow_occupancy": { "default": "mdi:bed-empty", "state": { "on": "mdi:bed" } },
       "left_follow_curve": { "default": "mdi:chart-line" },
       "right_follow_curve": { "default": "mdi:chart-line" },
       "quiet_mode": { "default": "mdi:fan", "state": { "on": "mdi:fan-speed-1" } }

@@ -21,8 +21,9 @@ from .const import (
     STATUS_TIMEOUT,
 )
 from .curve_manager import CurveManager
+from .occupancy_power import OccupancyPower
 from .protocol import Status, format_temperature
-from .sleep import SleepSensors
+from .sleep import Presence, SleepSensors
 
 _LOGGER = logging.getLogger(__name__)
 type OrionConfigEntry = ConfigEntry[OrionCoordinator]
@@ -52,7 +53,20 @@ class OrionCoordinator(DataUpdateCoordinator[Status | None]):
         self._generation = 0
         self._pending: tuple[Confirmation, asyncio.Future[bool]] | None = None
         self.curves = CurveManager(self, entry)
+        self.occupancy_power = OccupancyPower(self, entry)
         entry.async_on_unload(entry.add_update_listener(self._options_updated))
+
+    @property
+    def presence(self) -> Presence:
+        return self._sleep.presence(self.hass.loop.time())
+
+    @property
+    def running(self) -> bool:
+        return bool(
+            self.data
+            and self.data.system in ("SYSTEM_ON", "PENDING_ON")
+            and any(self.data.zones[side].enabled is True for side in SIDES)
+        )
 
     def _sync_readings(self) -> bool:
         """Assign complete readings after filtering in the original sensor order."""
@@ -66,7 +80,8 @@ class OrionCoordinator(DataUpdateCoordinator[Status | None]):
         return True
 
     async def _options_updated(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
-        """Apply orientation live, preserving the MQTT session and running curves."""
+        """Apply options live. Saving a curve must not reset a running timer."""
+        self.occupancy_power.configure()
         if self._sync_readings():
             self.async_update_listeners()
 
@@ -114,6 +129,8 @@ class OrionCoordinator(DataUpdateCoordinator[Status | None]):
         else:
             # Keep the latest clock and uptime without rewriting unchanged states.
             self.data = status
+        # A returning sleeper can still appear empty during arrival confirmation.
+        self.occupancy_power.observe()
 
     @callback
     def _schedule_timer(self) -> None:
@@ -135,6 +152,7 @@ class OrionCoordinator(DataUpdateCoordinator[Status | None]):
             return
         self._sleep.expire(now)
         if self._sync_readings():
+            self.occupancy_power.observe()
             self.async_update_listeners()
         self._schedule_timer()
 
@@ -150,6 +168,7 @@ class OrionCoordinator(DataUpdateCoordinator[Status | None]):
             self._pending[1].set_result(False)
         self._sleep = SleepSensors()
         self.readings = self._sleep.readings
+        self.occupancy_power.reset()
         if self.data is not None:
             self.async_set_updated_data(None)
 
@@ -245,6 +264,7 @@ class OrionCoordinator(DataUpdateCoordinator[Status | None]):
                     raise ServiceValidationError(
                         translation_domain=DOMAIN, translation_key="invalid_target"
                     ) from err
+        self.occupancy_power.reset()
         for side in targets:
             self.curves.manual(side)
         async with self._transaction() as current:
@@ -275,6 +295,7 @@ class OrionCoordinator(DataUpdateCoordinator[Status | None]):
         values: dict[str, str],
         *,
         valid: Callable[[], bool] | None = None,
+        undo_if_empty: bool = False,
     ) -> None:
         """Set and confirm all requested zones before starting the shared hub."""
 
@@ -297,6 +318,11 @@ class OrionCoordinator(DataUpdateCoordinator[Status | None]):
         if updated.system == "SYSTEM_OFF":
             # The hub can turn off or the user can cancel while SET is in flight.
             if current.system != "SYSTEM_OFF" or (valid is not None and not valid()):
+                if undo_if_empty and self.occupancy_power.can_undo_start():
+                    # SET was confirmed but shared power never started. Leaving
+                    # both controls enabled would block a later one-side bedtime.
+                    await self._send_clear(SIDES, qos=0)
+                    return
                 raise HomeAssistantError(
                     translation_domain=DOMAIN, translation_key="state_changed"
                 )
@@ -304,6 +330,37 @@ class OrionCoordinator(DataUpdateCoordinator[Status | None]):
                 "SYSTEM ON",
                 lambda s: s.system in ("SYSTEM_ON", "PENDING_ON") and matches(s),
                 qos=qos,
+            )
+
+    async def set_occupancy_power(
+        self, enabled: bool, valid: Callable[[], bool]
+    ) -> None:
+        """Recheck presence at the front of the queue and before shared startup."""
+        async with self._transaction() as current:
+            if not valid() or enabled == self.running:
+                return
+            if not enabled:
+                await self._send_clear(SIDES, qos=0)
+                return
+
+            cold = current.system == "SYSTEM_OFF"
+            if cold and self.curves.reserves_power(commands=2):
+                return
+            self._can_start(current, SIDES, scheduled=True)
+            values = {}
+            for side in SIDES:
+                target = current.zones[side].target
+                if target is None:
+                    raise HomeAssistantError(
+                        translation_domain=DOMAIN, translation_key="hub_not_ready"
+                    )
+                values[side] = format_temperature(target)
+            await self._enable_targets(
+                current,
+                values,
+                valid=valid,
+                undo_if_empty=cold
+                and all(current.zones[key].enabled is False for key in SIDES),
             )
 
     async def start_curve_sides(
@@ -350,13 +407,19 @@ class OrionCoordinator(DataUpdateCoordinator[Status | None]):
                 translation_domain=DOMAIN, translation_key="invalid_target"
             )
         sides = (side,) if side else SIDES
+        self.occupancy_power.reset()
         for key in sides:
             self.curves.manual(key, off=True)
         async with self._transaction():
-            await self._send(
-                f"CLEAR {side.upper() if side else 'BOTH'}",
-                lambda s: all(s.zones[key].enabled is False for key in sides),
-            )
+            await self._send_clear(sides, qos=1)
+
+    async def _send_clear(self, sides: tuple[str, ...], *, qos: int) -> None:
+        name = "BOTH" if len(sides) == 2 else sides[0].upper()
+        await self._send(
+            f"CLEAR {name}",
+            lambda s: all(s.zones[key].enabled is False for key in sides),
+            qos=qos,
+        )
 
     async def set_quiet(self, enabled: bool) -> None:
         async with self._transaction():

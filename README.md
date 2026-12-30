@@ -8,7 +8,7 @@ Control an Orion Sleep topper from Home Assistant through a local MQTT broker. N
 
 | Per side | Shared by the bed |
 | --- | --- |
-| Climate control with target, measured temperature, and on/off | Quiet mode, RGB hub light, and brightness |
+| Climate control with target, measured temperature, and on/off | [Follow occupancy](#follow-occupancy), quiet mode, RGB hub light, and brightness |
 | Pad temperature, occupancy, heart rate, and breathing rate | Room humidity, hub state, firmware, and optional Wi-Fi signal |
 | Nightly temperature curve, manual holds and skips | Fault, safety, and water checks plus a button to turn off both sides |
 
@@ -58,6 +58,23 @@ The monitor uses a private Unix socket. With Python 3.9 or later, it shows the f
 4. Leave the serial blank to listen for four seconds and pick a reporting bed. If your broker restricts wildcard subscriptions, enter the exact serial from the topic. Setup requires fresh matching telemetry and sends no commands.
 5. Add each additional bed separately. **Reconfigure** keeps the serial number and entity identities when you change brokers. Enter the password again if required.
 
+### Follow occupancy
+
+Open **Bed settings** (the gear on the card) or **Controls** on the bed’s Home Assistant device page. Both show the same **Follow occupancy** switch. It starts off, remembers your choice across restarts and works with the dashboard closed. Flipping the switch leaves the current power settings alone.
+
+<img src="docs/bed-settings.png" width="348" alt="Bed settings with Follow occupancy, Quiet mode, Hub light and Turn off both sides">
+
+To control it from a Home Assistant automation, target the bed’s **Follow occupancy** entity with `switch.turn_on`, `switch.turn_off` or `switch.toggle`.
+
+- **First arrival** starts both sides after about three seconds of confirmed occupancy. Each side uses its own target reported by the hub. If either side is already on, the integration leaves both sides as they are.
+- **Last departure** starts a **30-second** countdown. Both sides turn off together if both sensors stay clear. A return on either side or switching off **Follow occupancy** cancels the countdown.
+
+To change the delay, open **Settings → Devices & services → Orion Sleep Local → Configure** and set **Shutoff delay** in seconds.
+
+**Temperature curves take priority.** A scheduled side still starts at bedtime in an empty bed. If everyone leaves during a curve, the countdown waits for the last active curve to reach wake-up. An empty bed preheating before anyone gets in has no departure to trigger shutoff.
+
+Manual power and target changes cancel a pending shutoff. Turning the bed off manually keeps it off while someone remains in bed, subject to the next [scheduled bedtime](docs/temperature-curve.md#how-timing-works). Occupancy controls require a new occupancy change after setup or a disconnect. Unknown or unavailable readings never count as an empty bed. Check that your occupancy readings are reliable before enabling automatic power.
+
 ## 3. Add the dashboard card
 
 After adding the integration, refresh your browser or reopen the Home Assistant app. Edit a dashboard, choose **Add card → By card**, search for **Orion Sleep**, and save. The integration registers the card automatically. No separate resource or HACS frontend installation is required.
@@ -83,7 +100,8 @@ Both settings leave temperatures, power, names and curves in place.
 - **Bedding** — Blue light moves toward the foot for cooling and coral light moves toward the pillows for heating. The card [estimates demand](docs/protocol.md#bedding-animation) from confirmed readings. Actual heater and cooler activity is unverified. Enable reduced motion on your device to keep the colors still.
 - **Controls** — Tap the large temperature to turn that side on or off. An off side shows its last reported target in gray. Tap **−** or **+** to adjust an active side in 0.5 °C or 1 °F steps. Consecutive taps send one request after a brief pause. To open Home Assistant’s climate panel, tap **•••** and then the **Now** reading.
 - **Temperature curve** — Drag a point, tap a time or adjust a temperature. The sliders button shifts all four times or temperatures together and lets you copy the other side. **Save curve** stores the plan. **Follow curve** turns that side on at bedtime and follows the saved temperatures. [See the timing and override guide](docs/temperature-curve.md).
-- **Bed details (•••)** — See occupancy, heart rate, breathing rate and room humidity. Tap a reading for its history. **Quiet** toggles quiet mode, **Light** opens color and brightness controls, and **Both off** stops both sides. Tap the up arrow or press Escape to collapse the details. Faults and offline warnings always stay visible.
+- **Bed details (•••)** — See occupancy, heart rate, breathing rate and room humidity. Tap a reading for its history. Tap the up arrow or press Escape to collapse the details.
+- **Bed settings (gear)** — Toggle [**Follow occupancy**](#follow-occupancy) or **Quiet mode**, open **Hub light** to adjust color and brightness, or **Turn off both sides**. Tap outside the popup or press Escape to close it.
 
 For a single bed, the minimal YAML is `type: custom:orion-sleep-card`. All other fields are optional.
 
@@ -114,14 +132,14 @@ Standard climate actions use Home Assistant’s configured temperature unit. The
 
 Turn on **Follow left curve** or **Follow right curve** to schedule that side. When the side is off, the card shows **Starts at** with its next bedtime. **Skip tonight** cancels one night. Turning off a side during the night keeps it off until the next bedtime. The wake-up point sets the final temperature and leaves power on.
 
-**Upgrading to 0.6** — Restart Home Assistant and refresh the dashboard. Saved curves carry over with enabled ones paused. Check each bedtime and tap **Resume** on the sides you want to start automatically. [Read the upgrade guide](docs/temperature-curve.md#upgrading-to-06).
+**After an update** — Restart Home Assistant and refresh the dashboard. Saved curves carry over with enabled ones paused. Check each bedtime and tap **Resume** on the sides you want to start automatically. [Read the upgrade guide](docs/temperature-curve.md#after-an-update).
 
 The integration never starts the bed on setup, reconnect, or reboot. Commands wait for live confirmation. If a command times out, check the current state before retrying. The temperature target can be accepted well before the pad reaches it.
 
 ## Troubleshooting and privacy
 
 - **No reports** — Check that the hub connected to the broker on 1883, Home Assistant is on the app listener, and the firewall allows each connection. Check for a public DNS alias or IPv6 answer that could bypass the local override. A retained report cannot complete setup.
-- **Unavailable entities** — A broker disconnect or 20 seconds without a valid report marks live readings and controls unavailable. Saved curves remain editable. A gap before bedtime can recover in time for the scheduled start. If a curve shows **Paused**, check the bed and tap **Resume** after it reconnects. A frozen sleep sensor only affects that side’s occupancy and vitals.
+- **Unavailable entities** — A broker disconnect or 20 seconds without a valid report marks live readings and controls unavailable. Saved curves remain editable. A gap before bedtime can recover in time for the scheduled start. If a curve shows **Paused**, check the bed and tap **Resume** after it reconnects. A frozen sleep sensor makes that side’s occupancy and vitals unavailable and cancels automatic shutoff.
 - **Signal overlap** — One sleeper can trigger both sensors. When the [occupancy filter](docs/protocol.md#sleep-readings) suspects an echo, Home Assistant shows the second side as `unknown` with `possible_echo: true` and hides its rates. The first sensor to respond can be on the other half of the bed. Check orientation when one pillow shows occupied and the other is empty. Automations should check explicitly for `on` or `off`. Sleep readings are unsuitable for medical decisions.
 - **Privacy** — Home Assistant may record the history of enabled sensors. Disable unwanted entities or [exclude them from Recorder](https://www.home-assistant.io/integrations/recorder/#configure-filter). Integration diagnostics omit credentials, network addresses, serials, occupancy, and vital signs. Avoid sharing raw MQTT output.
 - **Wi-Fi signal** — Enable this diagnostic entity under the device’s entity settings if needed. Firmware appears on the device page.

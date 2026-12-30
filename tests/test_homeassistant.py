@@ -162,10 +162,13 @@ async def test_card_entity_discovery(hass, hub):
             "safety_problem",
             "check_water",
         ),
-        "switch": ("quiet_mode",),
+        "switch": ("quiet_mode", "follow_occupancy"),
         "light": ("hub_light",),
         "button": ("turn_off_both",),
     }
+    occupancy_switch = registry.async_get(hub.entity("switch", "follow_occupancy"))
+    assert occupancy_switch.entity_category is None
+    assert not occupancy_switch.disabled
     for platform, keys in keys_by_platform.items():
         for key in keys:
             entity_id = hub.entity(platform, key)
@@ -183,8 +186,9 @@ async def _set_sensor_swap(hass, hub, enabled):
     result = await flow.async_init(hub.entry.entry_id)
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "init"
-    (field,) = result["data_schema"].schema
-    assert field == CONF_SWAP_SLEEP_SENSORS
+    field = next(
+        k for k in result["data_schema"].schema if k == CONF_SWAP_SLEEP_SENSORS
+    )
     assert field.default() is hub.entry.options.get(CONF_SWAP_SLEEP_SENSORS, False)
     result = await flow.async_configure(
         result["flow_id"], {CONF_SWAP_SLEEP_SENSORS: enabled}

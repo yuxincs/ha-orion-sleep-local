@@ -20,7 +20,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryNotReady, HomeAssistantError
 from homeassistant.util.ssl import client_context
 
-from .const import CONF_SERIAL, DEFAULT_PORT, DISCOVERY_TOPIC, DOMAIN
+from .const import CONF_SERIAL, DEFAULT_PORT, DISCOVERY_TOPIC, DOMAIN, PUBLISH_TIMEOUT
 from .protocol import Status, parse_status
 
 _LOGGER = logging.getLogger(__name__)
@@ -157,7 +157,7 @@ class Broker:
         """Only the controller constructs commands. Never retain them."""
         topic = f"orion/{self.serial}/in"
         try:
-            async with asyncio.timeout(5):
+            async with asyncio.timeout(PUBLISH_TIMEOUT):
                 if CONF_HOST not in self.config:
                     if not mqtt.is_connected(self.hass):
                         raise HomeAssistantError(

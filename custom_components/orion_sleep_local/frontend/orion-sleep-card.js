@@ -29,6 +29,7 @@
     night:
       '<path d="M19.7 15.3A8.6 8.6 0 0 1 8.8 4.2a8.9 8.9 0 1 0 10.9 11.1Z"/><path fill="currentColor" stroke="none" d="m15 2 .9 3.1L19 6l-3.1.9L15 10l-.9-3.1L11 6l3.1-.9ZM20 8l.65 2.35L23 11l-2.35.65L20 14l-.65-2.35L17 11l2.35-.65Z"/>',
     details: '<path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3.5"/>',
+    gear: '<path d="M10.4 2h3.2l.9 2.4 2.4 1.4 2.5-.4 1.6 2.8-1.6 2v3.6l1.6 2-1.6 2.8-2.5-.4-2.4 1.4-.9 2.4h-3.2l-.9-2.4-2.4-1.4-2.5.4L3 15.8l1.6-2v-3.6L3 8.2l1.6-2.8 2.5.4 2.4-1.4Z"/><circle cx="12" cy="12" r="3.4"/>',
     up: '<path d="m5.5 15 6.5-6.5 6.5 6.5"/>',
     stairs: '<path d="M3 18h6v-5h6V7h6"/>',
     slope: '<path d="M3 18 9 11l5 3 7-9"/>',
@@ -44,6 +45,8 @@
     breathing:
       '<path d="M2 8.5h9a3 3 0 1 0-3-3M3 12.5h15a3 3 0 1 0-3-3M5 16.5h8a2.5 2.5 0 1 1-2.5 2.5"/>',
     quiet: '<path d="M3 10v4m4.5-7v10M12 4v16m4.5-13v10m4.5-7v4"/>',
+    occupancy:
+      '<path d="M2.5 5v14m19-4v4M2.5 15h19v-3a4 4 0 0 0-4-4h-6v7"/><circle cx="7" cy="10" r="2"/>',
     light:
       '<path d="M9 17h6c0-3 3.5-3.8 3.5-8a6.5 6.5 0 0 0-13 0C5.5 13.2 9 14 9 17Zm.7 3h4.6M11 22h2"/>',
     next: '<path d="m9 6 6 6-6 6"/>',
@@ -257,17 +260,35 @@
         <header>
           ${icon("night")}<h2></h2>
           <button id="humidity" data-action="humidity">${icon("humidity")}<span></span></button>
-          <button data-action="details" aria-label="Bed details" title="Bed details" aria-expanded="false"
-            aria-controls="humidity right-occupancy left-occupancy right-vitals left-vitals right-climate left-climate hub-controls">${icon("details")}${icon("up")}</button>
+          <div class="header-actions">
+            <button data-action="details" aria-label="Bed details" title="Bed details" aria-expanded="false"
+              aria-controls="humidity right-occupancy left-occupancy right-vitals left-vitals right-climate left-climate">${icon("details")}${icon("up")}</button>
+            <button data-action="settings" aria-label="Bed settings" title="Bed settings"
+              aria-haspopup="dialog" aria-controls="bed-settings">${icon("gear")}</button>
+          </div>
         </header>
         ${artwork}
         <div class="notice" role="status" hidden></div>
         <div class="zones">${SIDES.map(zone).join("")}</div>
-        <footer id="hub-controls">
-          <button data-action="quiet_mode">${icon("quiet")}<span>Quiet</span></button>
-          <button data-action="hub_light">${icon("light")}<span>Light</span>${icon("next")}</button>
-          <button data-action="turn_off_both">${icon("power")}<span>Both off</span></button>
-        </footer>
+        <dialog id="bed-settings" class="bed-settings" aria-labelledby="settings-title">
+          <div class="settings-top">
+            <h2 id="settings-title" tabindex="-1" autofocus>Bed settings</h2>
+            <button data-action="close_settings" aria-label="Close bed settings">${icon("close")}</button>
+          </div>
+          <div class="notice" role="status" hidden></div>
+          <div class="settings-list">
+            <button data-action="follow_occupancy" role="switch" aria-checked="false" hidden>
+              ${icon("occupancy")}<span>Follow occupancy</span><span class="follow" aria-hidden="true"></span>
+            </button>
+            <button data-action="quiet_mode" role="switch" aria-checked="false">
+              ${icon("quiet")}<span>Quiet mode</span><span class="follow" aria-hidden="true"></span>
+            </button>
+            <button data-action="hub_light" aria-haspopup="dialog">
+              ${icon("light")}<span>Hub light</span><span class="brightness"></span>${icon("next")}
+            </button>
+          </div>
+          <button data-action="turn_off_both">${icon("power")}<span>Turn off both sides</span></button>
+        </dialog>
         <div class="error" role="alert" hidden><span></span><button data-action="dismiss" aria-label="Dismiss">${icon("close")}</button></div>
       </div>
     </ha-card>`;
@@ -325,11 +346,13 @@
     header button { flex:none; min-width:44px; color:#d9ddf1; gap:4px; }
     #humidity { min-width:48px; }
     #humidity .icon { color:#a9c9f9; width:17px; height:17px; }
-    [data-action=details] { margin-right:-10px; border-radius:50%; }
+    .header-actions { display:flex; margin-right:-10px; }
+    .header-actions button { border-radius:50%; }
+    [data-action=settings] .icon { width:21px; height:21px; }
     [data-action=details] .icon { width:23px; height:23px; }
     [data-action=details][aria-expanded=false] .icon:last-child,
     [data-action=details][aria-expanded=true] .icon:first-child,
-    .panel:has([data-action=details][aria-expanded=false]) :is(#humidity,.occupancy,.vitals,.measured button,footer),
+    .panel:has([data-action=details][aria-expanded=false]) :is(#humidity,.occupancy,.vitals,.measured button),
     .panel:has([data-action=details][aria-expanded=true]) .measured > span { display:none; }
     h2,h3 { margin:0; font-weight:500; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; line-height:1.3; color:inherit; }
     h2 { margin-right:auto; font-size:clamp(18px,5.25cqi,23px); letter-spacing:-.022em; font-weight:460; }
@@ -355,12 +378,6 @@
     .vitals .icon { width:17px; height:17px; color:#abaec4; }
     .vitals button:not(:disabled)[data-action=heart] .icon { color:#f39eb2; }
     .vitals button:not(:disabled)[data-action=breathing] .icon { color:#96bddb; }
-    footer { display:flex; border-top:1px solid var(--rule); margin:0 var(--gap); padding:9px 0 10px; gap:6px; justify-content:space-evenly; }
-    footer button { flex:1; font-size:14px; color:#d9dce9; gap:7px; white-space:nowrap; }
-    footer button:disabled { color:var(--dim); }
-    [data-action=quiet_mode][aria-pressed=true] { background:#aaa9fb1a; color:#c7c4ff; }
-    [data-action=hub_light][data-lit=true] .icon:first-child { color:#ffdb99; fill:#ffcf7229; }
-    footer .icon:last-child { width:14px; height:14px; color:var(--muted); margin-left:-6px; }
     .empty { padding:var(--gap); }
     .notice,.error { display:flex; align-items:center; justify-content:center; font-size:13px; font-weight:500; color:#ffdaae; background:#ffb76c12; border-radius:12px; margin:0 var(--gap) 14px; padding:9px 12px; text-align:center; }
     .error { padding:0 0 0 12px; text-align:left; margin-top:0; color:#ffbba8; justify-content:space-between; }
@@ -373,8 +390,7 @@
       .target {font-size:10cqi;}
       .zones:has(.target[data-digits="3"]) .target {font-size:7.75cqi;}
       .zones:has(.target[data-digits="4"]) .target {font-size:7cqi;}
-      footer { margin:0 10px; gap:2px; }
-      footer button { font-size:13px; gap:4px; }
+      header { gap:5px; }
       .vitals { gap:4px; }
     }
     @container (max-width:306px) {
@@ -382,8 +398,6 @@
       .target { grid-row:1; grid-column:1/-1; width:100%; min-height:44px; }
       .zones:has(.target[data-digits]) .target {font-size:28px;}
       .measured { margin-top:2px; }
-      footer button { flex-direction:column; gap:3px; font-size:12px; }
-      footer .icon:last-child { display:none; }
       .vitals button { min-width:40px; font-size:12px; gap:3px; }
       section { padding-inline:1px; }
     }
@@ -408,21 +422,43 @@
       .plans .mini {width:23px;}
     }
     @container (max-width:332px) { .plans .mini {display:none;} }
-    .night {
+    .night,.bed-settings {
       --muted:#afb6cb; --soft:#bbc6ff12; --ink:#f4f5ff;
       color-scheme:dark; color:var(--ink);
       font:inherit; font-size:15px; font-variant-numeric:tabular-nums;
-      --top:max(9px,50dvh - 338px);
-      width:min(426px,100vw - 16px); max-width:none; max-height:calc(100dvh - var(--top) - 9px);
-      margin:var(--top) auto auto; padding:15px 20px 18px; border-radius:26px; border:1px solid #a0b5ff2e;
+      border-radius:26px; border:1px solid #a0b5ff2e; max-width:none;
       background:linear-gradient(165deg,#222941,#131723 46%,#111420);
       box-shadow:0 24px 68px #0008; overflow:auto; overscroll-behavior:contain;
       scrollbar-width:thin; container-type:inline-size;
     }
-    .night::backdrop { background:#040712b8; backdrop-filter:blur(6px); }
-    .night .night-top, .follow-line, .curve-options {display:flex;align-items:center;justify-content:space-between;gap:12px;}
+    .night::backdrop,.bed-settings::backdrop { background:#040712b8; backdrop-filter:blur(6px); }
+    .night .night-top, .settings-top, .follow-line, .curve-options {display:flex;align-items:center;justify-content:space-between;gap:12px;}
+    dialog h2 {font-size:20px;outline:none;letter-spacing:-.025em;margin:0;font-weight:530;}
+    .bed-settings { width:min(348px,100vw - 24px); max-height:calc(100dvh - 24px); margin:auto; padding:12px 16px 16px; }
+    .settings-top { margin:0 0 8px 6px; }
+    [data-action=close_settings] { width:44px; margin-right:-6px; border-radius:50%; color:var(--muted); }
+    .settings-list { background:var(--soft); border-radius:17px; }
+    .settings-list button { position:relative; width:100%; min-height:56px; justify-content:flex-start; gap:12px; padding:4px 13px; text-align:left; }
+    .settings-list button:not([hidden]) + button::before { content:""; position:absolute; top:0; left:45px; right:14px; height:1px; background:var(--rule); }
+    .settings-list .icon:first-child { color:#c2caff; }
+    .settings-list .follow { display:flex; flex:none; align-items:center; height:42px; margin-left:auto; }
+    .settings-list .brightness { margin-left:auto; color:var(--muted); font-size:14px; }
+    @container (max-width:270px) {
+      .settings-list button { padding-inline:9px; gap:8px; font-size:14px; }
+      .settings-list button:not([hidden]) + button::before { left:36px; }
+    }
+    [data-action=hub_light][data-lit=true] .icon:first-child { color:#ffdb99; fill:#ffcf7229; }
+    [data-action=hub_light] .icon:last-child { width:16px; height:16px; color:var(--muted); margin-left:-6px; }
+    [data-action=turn_off_both] { width:100%; margin-top:10px; min-height:48px; gap:9px; background:#ff927510; color:#ffbca9; border-radius:15px; }
+    .bed-settings button:disabled { opacity:.48; }
+    .bed-settings :is(.notice,.error) { margin:0 0 10px; }
+    .bed-settings .error { margin:10px 0 0; }
+    .night {
+      --top:max(9px,50dvh - 338px);
+      width:min(426px,100vw - 16px); max-height:calc(100dvh - var(--top) - 9px);
+      margin:var(--top) auto auto; padding:15px 20px 18px;
+    }
     .night h2 .scale {font-size:14px;color:var(--muted);font-weight:400;letter-spacing:0;margin-left:4px;}
-    .night h2 {font-size:20px;outline:none;letter-spacing:-.025em;margin:0;font-weight:530;}
     .night button {flex-shrink:0;min-height:42px;}
     .night button:disabled {cursor:default;opacity:.44;}
     .close-night,.settings {width:44px;border-radius:50%;margin-right:-6px;color:#c2c9df;}
@@ -476,11 +512,11 @@
     #curve-settings .copy {max-width:100%; color:#c0cbff; padding-inline:6px; overflow-wrap:anywhere;}
     .curve-save,.curve-run,.discard {border-top:1px solid var(--rule);padding-top:14px;}
     .curve-run b {font-size:15px; font-weight:500;}
-    .night .follow {width:54px;position:relative;border-radius:22px;}
-    .night .follow::before {content:"";position:absolute;inset:6px 1px;border-radius:inherit;background:#40475e;}
-    .night .follow::after {content:"";position:absolute;width:22px;height:22px;border-radius:50%;background:#f4f5ff;left:5px;}
-    .night .follow[aria-checked=true]::before {background:#b5c4ff;}
-    .night .follow[aria-checked=true]::after {left:27px;background:#202640;}
+    .follow {width:54px;position:relative;border-radius:22px;}
+    .follow::before {content:"";position:absolute;inset:6px 1px;border-radius:inherit;background:#40475e;}
+    .follow::after {content:"";position:absolute;width:22px;height:22px;border-radius:50%;background:#f4f5ff;left:5px;}
+    [aria-checked=true] .follow::before,.follow[aria-checked=true]::before {background:#b5c4ff;}
+    [aria-checked=true] .follow::after,.follow[aria-checked=true]::after {left:27px;background:#202640;}
     .curve-actions,.curve-save,.discard {display:flex;gap:8px;}
     .curve-actions:has(button:not([hidden])) {margin-top:10px;}
     .curve-actions button,.curve-save button,.discard button,.conflict button { flex:1; font-size:14px; background:var(--soft);color:#d8ddfa; }
@@ -717,7 +753,7 @@
   class CurvePanel {
     constructor(card) {
       this.card = card;
-      card.$("footer").insertAdjacentHTML("beforebegin", nightMarkup);
+      card.$(".zones").insertAdjacentHTML("afterend", nightMarkup);
       this.bar = card.$(".plans");
       this.dialog = card.$(".night");
       this.$ = (s) => this.dialog.querySelector(s);
@@ -1372,6 +1408,22 @@
         this.buttons[side ? side + "_" + action : action] = button;
         button.addEventListener("click", () => this.action(action, side));
       }
+      const settings = (this.settingsDialog = this.$("#bed-settings"));
+      settings.addEventListener("keydown", (event) => event.stopPropagation());
+      settings.addEventListener("click", (event) => {
+        if (event.target !== settings) return;
+        const { left, right, top, bottom } = settings.getBoundingClientRect();
+        if (
+          event.clientX < left ||
+          event.clientX > right ||
+          event.clientY < top ||
+          event.clientY > bottom
+        )
+          settings.close();
+      });
+      settings.addEventListener("close", () => {
+        if (!settings.open) this.$(".panel").append(this.$(".error"));
+      });
       root.addEventListener("keydown", (event) => {
         if (
           event.key === "Escape" &&
@@ -1396,6 +1448,7 @@
       this.render();
     }
     disconnectedCallback() {
+      this.settingsDialog.close();
       this.curvePanel.close();
       this.visibility.disconnect();
       this.cancelDrafts();
@@ -1420,6 +1473,7 @@
       const old = this._hass;
       this._hass = next;
       if (!next) {
+        this.settingsDialog.close();
         this.curvePanel.close();
         this.cancelDrafts();
         this.$(".panel").hidden = true;
@@ -1461,6 +1515,7 @@
         SIDES.some((side) => this.ids[side] !== ids?.[side])
       ) {
         this.cancelDrafts();
+        this.settingsDialog.close();
         this.curvePanel.close();
         this.pending = new Map();
         this.buttons.details.ariaExpanded = "false";
@@ -1529,24 +1584,38 @@
           ]
             .filter(Boolean)
             .join(" · ");
-      this.$(".notice").hidden = !warning;
-      this.$(".notice").textContent = warning;
+      for (const notice of this.shadowRoot.querySelectorAll(".notice")) {
+        notice.hidden = !warning;
+        notice.textContent = warning;
+      }
       this.$(".error").hidden = !this.error;
       this.$(".error span").textContent = this.error || "";
 
       for (const side of SIDES) this.renderSide(side);
       this.curvePanel.render();
       const {
+        follow_occupancy: follow,
         quiet_mode: quiet,
         hub_light: light,
         turn_off_both: off,
       } = this.buttons;
+      const mode = this.state("follow_occupancy");
+      const busy = this.pending.has("follow_occupancy");
+      follow.hidden = !mode;
+      follow.disabled = hass.connected === false || !isLive(mode) || busy;
+      follow.setAttribute("aria-checked", mode?.state === "on");
+      follow.setAttribute("aria-busy", busy);
+      const delay = number(mode?.attributes?.auto_off_delay);
+      follow.title = delay
+        ? `Both sides turn on when someone gets in and turn off ${delay} ${delay === 1 ? "second" : "seconds"} after everyone leaves. Temperature curves take priority.`
+        : "Start both sides on arrival and turn them off when the bed stays empty.";
+      follow.setAttribute("aria-description", follow.title);
       const isQuiet = !this.offline && this.value("quiet_mode") === "on";
       quiet.disabled =
         this.offline ||
         !isLive(this.state("quiet_mode")) ||
         this.pending.has("quiet_mode");
-      quiet.setAttribute("aria-pressed", isQuiet);
+      quiet.setAttribute("aria-checked", isQuiet);
       quiet.setAttribute("aria-busy", this.pending.has("quiet_mode"));
       label(quiet, "Quiet mode");
       const lit = this.value("hub_light") === "on";
@@ -1555,6 +1624,16 @@
       label(light, "Hub light, color and brightness");
       const lamp = this.$(".lamp");
       const attrs = this.state("hub_light")?.attributes;
+      const brightness = number(attrs?.brightness);
+      const level = light.disabled
+        ? "Unavailable"
+        : !lit
+          ? "Off"
+          : brightness === null
+            ? "On"
+            : Math.round((brightness / 255) * 100) + "%";
+      light.querySelector(".brightness").textContent = level;
+      light.setAttribute("aria-description", level);
       const rgb = attrs?.rgb_color;
       lamp.style.color =
         Array.isArray(rgb) &&
@@ -1564,7 +1643,7 @@
           : "";
       lamp.style.opacity =
         lit && !light.disabled
-          ? Math.min(1, 0.3 + (number(attrs?.brightness) ?? 255) / 255)
+          ? Math.min(1, 0.3 + (brightness ?? 255) / 255)
           : 0;
 
       // Button entities can be "unknown" until the first press.
@@ -1758,13 +1837,24 @@
         return;
       }
       if (this.preview) return;
+      if (action === "settings") {
+        this.buttons.settings.focus({ preventScroll: true });
+        this.settingsDialog.append(this.$(".error"));
+        this.settingsDialog.showModal();
+        this.settingsDialog.scrollTop = 0;
+        return;
+      }
+      if (action === "close_settings") {
+        this.settingsDialog.close();
+        return;
+      }
       if (action === "dismiss") {
         this.error = "";
         this.render();
         return;
       }
       if (
-        this.offline ||
+        (this.offline && action !== "follow_occupancy") ||
         this.buttons[side ? side + "_" + action : action].disabled
       )
         return;
@@ -1778,6 +1868,7 @@
         case "plus":
           this.adjust(side, action === "plus" ? 1 : -1);
           break;
+        case "follow_occupancy":
         case "quiet_mode":
           this.send(
             action,
@@ -1789,6 +1880,8 @@
           this.send(action, "press");
           break;
         default: {
+          // Give the native Home Assistant light panel the top layer and focus.
+          if (action === "hub_light") this.settingsDialog.close();
           const key =
             action === "climate" ? side : side ? side + "_" + action : action;
           const entityId = this.ids[key];

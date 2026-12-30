@@ -302,6 +302,7 @@
           for (const entry of Object.values(hass.states))
             entry.state = "unavailable";
         }
+        add("switch", "follow_occupancy", "off", { auto_off_delay: 30 });
         demoCurves.reset();
       }
       card.setConfig({

@@ -21,7 +21,14 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import selector
 
 from .broker import Broker
-from .const import CONF_SERIAL, CONF_SWAP_SLEEP_SENSORS, DEFAULT_PORT, DOMAIN
+from .const import (
+    CONF_AUTO_OFF_DELAY,
+    CONF_SERIAL,
+    CONF_SWAP_SLEEP_SENSORS,
+    DEFAULT_AUTO_OFF_DELAY,
+    DEFAULT_PORT,
+    DOMAIN,
+)
 from .protocol import SERIAL
 
 
@@ -170,24 +177,46 @@ class OrionConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
 
 class OrionOptionsFlow(config_entries.OptionsFlow):
-    """Assign sleep sensors independently of the temperature zones."""
+    """Configure sleep sensors and automatic power independently for each bed."""
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        # Curves can change while the options dialog is open.
+        # Curves and the Follow occupancy switch can change while this is open.
         options = self.config_entry.options
+        errors = {}
         if user_input is not None:
-            return self.async_create_entry(title="", data={**options, **user_input})
+            delay = user_input[CONF_AUTO_OFF_DELAY]
+            if delay.is_integer():
+                return self.async_create_entry(
+                    title="",
+                    data={**options, **user_input, CONF_AUTO_OFF_DELAY: int(delay)},
+                )
+            errors[CONF_AUTO_OFF_DELAY] = "whole_seconds"
+            options = user_input
 
         return self.async_show_form(
             step_id="init",
+            errors=errors,
             data_schema=vol.Schema(
                 {
                     vol.Required(
                         CONF_SWAP_SLEEP_SENSORS,
                         default=options.get(CONF_SWAP_SLEEP_SENSORS, False),
                     ): bool,
+                    vol.Required(
+                        CONF_AUTO_OFF_DELAY,
+                        default=options.get(
+                            CONF_AUTO_OFF_DELAY, DEFAULT_AUTO_OFF_DELAY
+                        ),
+                    ): selector.NumberSelector(
+                        selector.NumberSelectorConfig(
+                            min=1,
+                            step=1,
+                            mode=selector.NumberSelectorMode.BOX,
+                            unit_of_measurement="s",
+                        )
+                    ),
                 }
             ),
         )
