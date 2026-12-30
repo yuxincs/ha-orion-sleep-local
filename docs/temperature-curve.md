@@ -1,6 +1,6 @@
 # Overnight temperature curve
 
-Tap **Set curve** under a side of the bed. The tabs match the view from the foot of the bed facing the pillows. The [side mapping](../README.md#3-add-the-dashboard-card) keeps each profile on its original Orion zone. Both sides have independent plans that repeat daily. Tap the time or graph to reopen the editor.
+Tap **Schedule** under either temperature. The tabs match the view from the foot of the bed facing the pillows. The [side mapping](../README.md#3-add-the-dashboard-card) keeps each profile on its original Orion zone. Both sides have independent plans that repeat daily. Tap the time or graph to reopen the editor.
 
 <img src="temperature-curve.png" width="390" alt="Temperature curve editor showing Wake-up at 80 °F and a dashed step to Daytime at 72 °F when the bed empties or by 9 AM">
 
@@ -74,7 +74,7 @@ Times use Home Assistant's configured time zone. A repeated local time runs on i
 
 Older four-point curves gain a Daytime point with the same temperature as Wake-up. Its deadline is two hours later, or one minute before the next bedtime if that comes first. If Wake-up was already one minute before bedtime, it moves one minute earlier along with any directly adjacent points. Bedtime stays fixed. Existing five-point curves keep their settings.
 
-Restart Home Assistant and refresh the dashboard. Your saved points, curve shape and Follow switch settings carry over. As after any restart, enabled curves start paused. Review the time and target for each side. Tap **Resume** to allow automatic bedtime starts or turn off **Follow curve** to keep the saved plan disabled. If you previously set up separate routines for power or temperature changes, disable any that would conflict. The integration leaves existing Home Assistant routines untouched.
+Restart Home Assistant and refresh the dashboard. Your saved points, curve shape and Follow switch settings carry over. After a restart, open **Schedule** to review each side’s time and target. Enabled curves wait until you tap **Resume**. Turn off **Follow curve** to keep the saved plan disabled. If you previously set up separate routines for power or temperature changes, disable any that would conflict. The integration leaves existing Home Assistant routines untouched.
 
 ## Entity and action reference
 

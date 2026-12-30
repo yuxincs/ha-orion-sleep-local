@@ -116,9 +116,10 @@ try {
   await expect(follow).toHaveAttribute("aria-checked", "false");
   await expect(control("Right temperature curve")).toHaveAttribute(
     "aria-description",
-    "Curve off",
+    "Schedule off",
   );
   await control("Close curve editor").click();
+  await expect(control("Right temperature curve")).toHaveText("Schedule");
   await control("Right temperature curve").click();
   await expect(editor.getByLabel("Early night time")).toHaveValue("00:45");
   await expect(editor.getByLabel("Daytime time")).toHaveValue("09:15");

@@ -1513,8 +1513,12 @@ test("creates a curve explicitly, saves without following, and preserves other s
   await follow(page).click();
   await expect(zone(page, "right").locator(".target")).toHaveText("75°F");
   await action(page, "Close curve editor").click();
-  await expect(action(page, "Alex temperature curve")).toHaveText("Set curve");
-  await expect(action(page, "Sam temperature curve")).toHaveText("Curve off");
+  const empty = action(page, "Alex temperature curve");
+  const disabled = action(page, "Sam temperature curve");
+  await expect(empty).toHaveText("Schedule");
+  await expect(empty).toHaveAccessibleDescription("Set up a schedule");
+  await expect(disabled).toHaveText("Schedule");
+  await expect(disabled).toHaveAccessibleDescription("Schedule off");
   expect((await published(page)).map((c) => c.service)).toEqual([
     "save_curve",
     "turn_on",
@@ -1747,6 +1751,7 @@ test("keeps legacy off-side behavior when the hub cannot schedule starts", async
       next_temperature: null,
     }),
   );
+  await expect(action(page, "Sam temperature curve")).toHaveText("Schedule");
   await openCurve(page, "Sam");
   await expect(editor(page)).toContainText("Waiting for power");
   await page.evaluate(() =>
@@ -1754,6 +1759,39 @@ test("keeps legacy off-side behavior when the hub cannot schedule starts", async
   );
   await expect(action(page, "Resume")).toBeDisabled();
   expect(await published(page)).toEqual([]);
+});
+
+test("opens a paused schedule without starting it and reflects a resume", async ({
+  page,
+}) => {
+  const schedule = action(page, "Alex temperature curve");
+  await page.evaluate(() =>
+    update("left_curve_phase", "none", {
+      status: "paused",
+      active: false,
+      next_at: null,
+      next_temperature: null,
+    }),
+  );
+  await expect(schedule).toHaveText("Schedule");
+  await expect(schedule).toHaveAccessibleDescription(
+    "Resume to run this schedule",
+  );
+  await expect(schedule.locator(".mini")).toBeVisible();
+  await openCurve(page);
+  await expect(follow(page)).toBeChecked();
+  await expect(editor(page).locator(".when")).toHaveText(
+    "Resume to run this schedule",
+  );
+  await expect(action(page, "Resume")).toBeEnabled();
+  expect(await published(page)).toEqual([]);
+  await action(page, "Resume").click();
+  await expect(action(page, "Resume")).toBeHidden();
+  await action(page, "Close curve editor").click();
+  await expect(schedule).toHaveText("66° at 1 AM");
+  expect((await published(page)).map((c) => c.service)).toEqual([
+    "resume_curve",
+  ]);
 });
 
 test("re-arms a paused side only after the hub is safe and keeps power off", async ({
@@ -1764,9 +1802,22 @@ test("re-arms a paused side only after the hub is safe and keeps power off", asy
     update("right_curve_phase", "none", { status: "paused", next_at: null });
     update("check_water", "on");
   });
+  const schedule = action(page, "Sam temperature curve");
+  await expect(schedule).toHaveText("Schedule");
+  await expect(schedule).toHaveAccessibleDescription(
+    "Check water before resuming",
+  );
   await openCurve(page, "Sam");
+  await expect(follow(page)).toHaveAccessibleDescription(
+    "Check water before resuming",
+  );
   await expect(action(page, "Resume")).toBeDisabled();
   await page.evaluate(() => update("check_water", "off"));
+  await expect(follow(page)).toHaveAccessibleDescription(
+    "Resume to run this schedule",
+  );
+  await expect(action(page, "Resume")).toBeEnabled();
+  expect(await published(page)).toEqual([]);
   await action(page, "Resume").click();
   await expect(follow(page)).toHaveAccessibleDescription(
     "Starts at 10:45 PM · 78°F",
@@ -1949,7 +2000,7 @@ test("keeps overrides visible and allows skipping or disabling Follow during an 
   await expect(action(page, "Alex temperature curve")).toHaveText(
     "Skipped tonight",
   );
-  await expect(action(page, "Sam temperature curve")).toHaveText("Curve off");
+  await expect(action(page, "Sam temperature curve")).toHaveText("Schedule");
   await expect(action(page, "Next change")).toBeDisabled();
   expect((await published(page)).map(({ service }) => service)).toEqual([
     "skip_tonight",

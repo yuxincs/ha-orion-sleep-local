@@ -51,7 +51,7 @@ The card shows the bed **from the foot, facing the pillows**. Home Assistant’s
 
 - **Power and temperature** — Tap the large temperature to turn that side on or off. Use **−** and **+** to adjust the target. **Now** shows the measured pad temperature.
 - **Bed details** — Tap **•••** to see occupancy, heart rate, breathing rate and room humidity. Tap the gear for quiet mode, the hub light and **Turn off both sides**.
-- **Overnight schedule** — Tap **Set curve**, adjust the times and temperatures, then tap **Save curve**. Enable **Follow curve** to start that side at bedtime, even when the bed is empty. Home Assistant runs the schedule with the dashboard closed.
+- **Overnight schedule** — Tap **Schedule** under either side, adjust the times and temperatures, then tap **Save curve**. Enable **Follow curve** to start that side at bedtime, even when the bed is empty. Home Assistant runs the schedule with the dashboard closed.
 - **Daytime** — Every curve ends with this fifth point. Choose a temperature and the latest time to apply it. After **Wake-up**, the target changes when the bed is empty or at that time, whichever comes first. [See an example night](docs/temperature-curve.md#daytime).
 
 ### Follow occupancy
@@ -62,7 +62,7 @@ Check that the pillows show occupancy reliably. Then enable **Bed settings → F
 
 - **No fresh Orion reports?** Check that `dev.orionbed.com` resolves to your broker’s local IP on the bed’s network. [Check ports, permissions and discovery](docs/controls.md#broker-connection).
 - **Brief disconnect?** Home Assistant [retries pending changes](docs/controls.md#reconnecting) after a fresh report, with up to three attempts in 60 seconds for manual and scheduled commands.
-- **Restarted Home Assistant?** Refresh the dashboard and tap **Resume** on each curve you want to run. Enabled curves start paused after a restart.
+- **Restarted Home Assistant?** Refresh the dashboard, open **Schedule** and tap **Resume** on each enabled curve you want to run.
 - **Privacy** — Keep raw MQTT messages private. They can include your serial number, Wi-Fi details and sleep readings. [Manage sensor history](docs/controls.md#troubleshooting-and-privacy).
 
 ### Switch back to the Orion app

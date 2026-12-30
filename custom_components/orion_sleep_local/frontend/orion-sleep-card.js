@@ -408,9 +408,9 @@
     .plans span, .night .sides span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
     .plans .icon { width:13px; height:13px; color:var(--muted); margin-left:-6px; }
     .plans .mini { color:var(--accent); width:38px; height:20px; flex:none; }
-    .plans button[data-status=unconfigured] .mini, .plans button[data-status=off] .mini {color:var(--muted);}
+    .plans button:is([data-status=unconfigured],[data-status=off],[data-status=paused]) .mini {color:var(--muted);}
     .plans button[data-status=hold],.plans button[data-status=paused] { background:#c7b9ff14; }
-    .plans button:is([data-status=hold],[data-status=paused],[data-status=skipped],[data-status=scheduled],[data-status=reconnecting]) .mini { display:none; }
+    .plans button:is([data-status=hold],[data-status=skipped],[data-status=scheduled],[data-status=reconnecting]) .mini { display:none; }
     @container (max-width:424px) {
       .plans { padding-inline:12px; }
       .plans .mini {width:31px;}
@@ -976,18 +976,24 @@
     }
     summary(side, detail = false) {
       const data = this.data(side);
+      if (!validCurve(data.curve)) return "Set up a schedule";
+      if (data.status === "off") return "Schedule off";
+      if (data.status === "paused") {
+        if (this.card.offline) return "Reconnect the bed to resume";
+        if (this.card.fault) return "Clear the fault to resume";
+        if (this.card.value("check_water") === "on")
+          return "Check water before resuming";
+        return "Resume to run this schedule";
+      }
       const date = new Date(data.next_at);
       const next =
         data.next_at && Number.isFinite(+date)
           ? clockLabel(this.card._hass, date)
           : "";
       const nextTemp = number(data.next_temperature);
-      if (!validCurve(data.curve)) return "Set curve";
-      if (data.status === "off") return "Curve off";
       if (data.status === "hold")
         return next ? "Hold until " + next : "On hold";
       if (data.status === "skipped") return "Skipped tonight";
-      if (data.status === "paused") return "Paused";
       if (data.status === "reconnecting") return "Reconnecting…";
       if (data.status === "starting") return "Starting…";
       if (data.status === "scheduled") {
@@ -996,7 +1002,8 @@
           ? start + " · " + setpoint(nextTemp, this.card.unit) + this.card.unit
           : start;
       }
-      if (data.status === "waiting" && !next) return "Waiting for power";
+      if (data.status === "waiting" && !next)
+        return detail ? "Waiting for power" : "Schedule";
       if (data.daytime_pending && next && nextTemp !== null) {
         const temp = setpoint(nextTemp, this.card.unit);
         return detail
@@ -1005,7 +1012,7 @@
       }
       if (next && nextTemp !== null)
         return setpoint(nextTemp, this.card.unit) + "° at " + next;
-      return "View curve";
+      return "Schedule";
     }
 
     render() {
@@ -1031,7 +1038,11 @@
         button.dataset.tone = tone;
         button.querySelector("path").setAttribute("d", path);
         const text = button.querySelector("span");
-        if (text.textContent !== summary) text.textContent = summary;
+        const caption =
+          !valid || info.status === "off" || info.status === "paused"
+            ? "Schedule"
+            : summary;
+        if (text.textContent !== caption) text.textContent = caption;
         label(button, name + " temperature curve");
         button.setAttribute(
           "aria-description",

@@ -84,11 +84,11 @@ Standard climate actions use Home Assistant’s configured temperature unit. The
 
 ## Scheduled temperatures
 
-Turn on **Follow left curve** or **Follow right curve** to schedule that side. When the side is off, the card shows **Starts at** with its next bedtime. **Skip tonight** cancels one night. Turning off a side during the night keeps it off until the next bedtime.
+Tap **Schedule** under either temperature to open the editor. Turn on **Follow curve** there or use the **Follow left curve** or **Follow right curve** switch in Home Assistant. Once a side is set to start automatically, the card shows **Starts at** with its next bedtime. **Skip tonight** cancels one night. Turning off a side during the night keeps it off until the next bedtime.
 
 **Daytime** is the fifth point on every curve. After **Wake-up**, that side changes to your chosen temperature when the whole bed is empty or at the time you set, whichever comes first. It works independently of **Follow occupancy** and never turns on an off side. To keep the Wake-up temperature, choose that same temperature for Daytime. [See an example](temperature-curve.md#daytime).
 
-**After an update** — Restart Home Assistant and refresh the dashboard. Saved curves carry over with enabled ones paused. Check each bedtime and tap **Resume** on the sides you want to start automatically. [Read the upgrade guide](temperature-curve.md#after-an-update).
+**After an update** — Restart Home Assistant and refresh the dashboard. Enabled curves wait for you to resume them. Open **Schedule** on each side, check the bedtime and tap **Resume** to allow automatic starts. [Read the upgrade guide](temperature-curve.md#after-an-update).
 
 ## Reconnecting
 
@@ -111,7 +111,7 @@ For a manual installation, confirm that `/config/custom_components/orion_sleep_l
 
 ## Troubleshooting and privacy
 
-- **Unavailable entities** — A broker disconnect or 20 seconds without a valid report marks live readings and controls unavailable. Saved curves remain editable. **Reconnecting…** means an enabled curve is waiting for a fresh report. If a curve shows **Paused**, check the bed and tap **Resume** after it reconnects. A frozen sleep sensor makes that side’s occupancy and vitals unavailable and cancels automatic shutoff.
+- **Unavailable entities** — A broker disconnect or 20 seconds without a valid report marks live readings and controls unavailable. Saved curves remain editable. **Reconnecting…** means an enabled curve is waiting for a fresh report. If the button returns to **Schedule**, open it to check whether you need to tap **Resume**. A frozen sleep sensor makes that side’s occupancy and vitals unavailable and cancels automatic shutoff.
 - **Signal overlap** — One sleeper can trigger both sensors. When the [occupancy filter](protocol.md#sleep-readings) suspects an echo, Home Assistant shows the second side as `unknown` with `possible_echo: true` and hides its rates. The first sensor to respond can be on the other half of the bed. Check orientation when one pillow shows occupied and the other is empty. Automations should check explicitly for `on` or `off`. Sleep readings are unsuitable for medical decisions.
 - **Privacy** — Home Assistant may record the history of enabled sensors. Disable unwanted entities or [exclude them from Recorder](https://www.home-assistant.io/integrations/recorder/#configure-filter). Integration diagnostics omit credentials, network addresses, serials, occupancy, and vital signs. Avoid sharing raw MQTT output.
 - **Wi-Fi signal** — Enable this diagnostic entity under the device’s entity settings if needed. Firmware appears on the device page.
