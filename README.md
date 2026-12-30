@@ -99,7 +99,7 @@ Both settings leave temperatures, power, names and curves in place.
 - **Pillows** — A person icon means occupied. A clear pillow means empty. A dash means uncertain or unavailable. Open **Bed details** to see whether the two sensors may be picking up the same sleeper. Occupancy is independent of heating, cooling and power.
 - **Bedding** — Blue light moves toward the foot for cooling and coral light moves toward the pillows for heating. The card [estimates demand](docs/protocol.md#bedding-animation) from confirmed readings. Actual heater and cooler activity is unverified. Enable reduced motion on your device to keep the colors still.
 - **Controls** — Tap the large temperature to turn that side on or off. An off side shows its last reported target in gray. Tap **−** or **+** to adjust an active side in 0.5 °C or 1 °F steps. Consecutive taps send one request after a brief pause. To open Home Assistant’s climate panel, tap **•••** and then the **Now** reading.
-- **Temperature curve** — Drag a point, tap a time or adjust a temperature. The sliders button shifts all four times or temperatures together and lets you copy the other side. **Save curve** stores the plan. **Follow curve** turns that side on at bedtime and follows the saved temperatures. [See the timing and override guide](docs/temperature-curve.md).
+- **Temperature curve** — Drag a point, tap a time or adjust a temperature. The sliders button shifts all points together and lets you copy the other side. **Save curve** stores the plan. **Follow curve** turns that side on at bedtime and follows the saved temperatures. [See the timing and override guide](docs/temperature-curve.md).
 - **Bed details (•••)** — See occupancy, heart rate, breathing rate and room humidity. Tap a reading for its history. Tap the up arrow or press Escape to collapse the details.
 - **Bed settings (gear)** — Toggle [**Follow occupancy**](#follow-occupancy) or **Quiet mode**, open **Hub light** to adjust color and brightness, or **Turn off both sides**. Tap outside the popup or press Escape to close it.
 
@@ -130,7 +130,9 @@ data:
 
 Standard climate actions use Home Assistant’s configured temperature unit. The two-side action always uses °C. The accepted range is 10–45 °C. A particular bed may apply narrower limits.
 
-Turn on **Follow left curve** or **Follow right curve** to schedule that side. When the side is off, the card shows **Starts at** with its next bedtime. **Skip tonight** cancels one night. Turning off a side during the night keeps it off until the next bedtime. The wake-up point sets the final temperature and leaves power on.
+Turn on **Follow left curve** or **Follow right curve** to schedule that side. When the side is off, the card shows **Starts at** with its next bedtime. **Skip tonight** cancels one night. Turning off a side during the night keeps it off until the next bedtime.
+
+**Daytime** is an optional fifth point. After **Wake-up**, that side changes to your chosen temperature when the whole bed is empty or at the time you set, whichever comes first. It works independently of **Follow occupancy** and never turns on an off side. Existing curves keep their four points until you tap **Add daytime**. [See an example](docs/temperature-curve.md#daytime).
 
 **After an update** — Restart Home Assistant and refresh the dashboard. Saved curves carry over with enabled ones paused. Check each bedtime and tap **Resume** on the sides you want to start automatically. [Read the upgrade guide](docs/temperature-curve.md#after-an-update).
 

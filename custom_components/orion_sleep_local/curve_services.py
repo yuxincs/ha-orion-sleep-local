@@ -42,7 +42,7 @@ _SAVE_SCHEMA: dict[str | vol.Marker, Any] = {
     vol.Required("unit"): vol.In(
         (UnitOfTemperature.CELSIUS, UnitOfTemperature.FAHRENHEIT)
     ),
-    vol.Required("points"): vol.All(list, vol.Length(min=4, max=4), [_POINT]),
+    vol.Required("points"): vol.All(list, vol.Length(min=4, max=5), [_POINT]),
     vol.Optional("expected_revision"): _revision,
 }
 

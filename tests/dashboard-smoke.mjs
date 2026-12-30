@@ -108,6 +108,8 @@ try {
   const follow = editor.getByRole("switch", { name: "Follow curve" });
   await control("Right temperature curve").click();
   await editor.getByLabel("Early night time").fill("00:45");
+  await editor.getByLabel("Daytime time").fill("09:15");
+  await control("Raise Daytime temperature").click();
   await control("Lower Early night temperature").click();
   await control("Gradual").click();
   await control("Save curve").click();
@@ -119,6 +121,13 @@ try {
   await control("Close curve editor").click();
   await control("Right temperature curve").click();
   await expect(editor.getByLabel("Early night time")).toHaveValue("00:45");
+  await expect(editor.getByLabel("Daytime time")).toHaveValue("09:15");
+  await expect(
+    editor.getByRole("spinbutton", {
+      name: "Daytime temperature",
+      exact: true,
+    }),
+  ).toHaveValue("23");
   await expect(
     editor.getByRole("spinbutton", {
       name: "Early night temperature",
@@ -129,6 +138,7 @@ try {
   await control("Left").click();
   await control("Curve options").click();
   await control("Copy from Right").click();
+  await expect(editor.getByLabel("Daytime time")).toHaveValue("09:15");
   await control("Save curve").click();
   await expect(follow).toHaveAccessibleDescription(
     "Turns this side on at bedtime",

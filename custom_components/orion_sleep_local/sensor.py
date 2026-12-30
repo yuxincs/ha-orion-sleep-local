@@ -20,7 +20,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import SIDES
 from .coordinator import OrionConfigEntry, OrionCoordinator
-from .curve import PHASES
+from .curve import CURVE_PHASES
 from .entity import OrionEntity
 
 PARALLEL_UPDATES = 0
@@ -58,7 +58,7 @@ CURVE = (
     SensorEntityDescription(
         key="curve_phase",
         device_class=SensorDeviceClass.ENUM,
-        options=["none", *PHASES],
+        options=["none", *CURVE_PHASES],
     ),
     SensorEntityDescription(key="curve_next", device_class=SensorDeviceClass.TIMESTAMP),
 )

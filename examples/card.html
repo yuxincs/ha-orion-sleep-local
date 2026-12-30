@@ -80,6 +80,9 @@
         white-space: nowrap;
         font-variant-numeric: tabular-nums;
       }
+      #leave-bed {
+        grid-column: 1 / -1;
+      }
       button:disabled {
         opacity: 0.5;
         cursor: default;
@@ -97,6 +100,7 @@
         <button id="next-change">Next change</button>
         <select aria-label="Scenario" id="scenario">
           <option value="occupied">Both in bed</option>
+          <option value="daytime">After wake-up</option>
           <option value="right">Left in bed</option>
           <option value="left">Right in bed</option>
           <option value="echo">Signal overlap</option>
@@ -113,6 +117,7 @@
           <option>°F</option>
           <option>°C</option>
         </select>
+        <button id="leave-bed" hidden>Leave bed</button>
       </aside>
     </main>
     <dialog>
@@ -150,7 +155,7 @@
         };
         hass.states[entity_id] = { entity_id, state, attributes };
       }
-      function update(key, state, attributes = {}) {
+      function setState(key, state, attributes = {}) {
         const id = ids[key];
         const prior = hass.states[id];
         hass = {
@@ -164,7 +169,12 @@
             },
           },
         };
-        card.hass = hass;
+      }
+      function update(key, state, attributes) {
+        setState(key, state, attributes);
+        if (key === "left_occupancy" || key === "right_occupancy")
+          demoCurves.occupancyChanged();
+        else card.hass = hass;
       }
       async function simulate(domain, service, data = {}, target = {}) {
         if (!data.entity_id) data = { ...data, entity_id: target.entity_id };

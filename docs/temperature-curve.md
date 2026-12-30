@@ -2,28 +2,44 @@
 
 Tap **Set curve** under a side of the bed. The tabs match the view from the foot of the bed facing the pillows. The [side mapping](../README.md#3-add-the-dashboard-card) keeps each profile on its original Orion zone. Both sides have independent plans that repeat daily. Tap the time or graph to reopen the editor.
 
-<img src="temperature-curve.png" width="390" alt="Temperature curve editor with the active bedtime point highlighted, four editable rows and a Follow curve switch">
+<img src="temperature-curve.png" width="390" alt="Temperature curve editor showing Wake-up at 80 °F and a dashed step to Daytime at 72 °F when the bed empties or by 9 AM">
 
 ## Edit a night
 
 1. Select the side. A new curve starts flat at its reported target, or 72 °F or 22 °C if unavailable.
 2. Drag a dot up or down, tap **−** or **+**, or type a temperature. Tap the time in the same row to move a change. Keyboard users can focus a dot and press the arrow keys.
-3. Choose **Steps** to hold each target until the next point or **Gradual** to spread changes across the interval.
+3. Choose **Steps** to hold each target until the next point or **Gradual** to spread changes across each interval through **Wake-up**. The dashed line shows the optional [Daytime](#daytime) step.
 4. Tap **Save curve**. Saving never sends a bed command. If the side is already following a curve, **Use … now** lets you apply a changed target immediately.
 5. Turn on **Follow curve** to start that side automatically at bedtime. The card shows **Starts at** with the next bedtime. Open the curve to see the starting temperature too. You can still tap the large temperature on the main card to control power manually.
 
-The sliders button opens **Curve options**. Shift the whole night by 15 minutes at a time, warm or cool all four points by one increment, or copy the other side's points and shape. Copying preserves each side's power and Follow settings. All edits preview before saving. **Cancel** restores the saved curve.
+The sliders button opens **Curve options**. Shift all times by 15 minutes, warm or cool every point by one increment, or copy the other side's points and shape. Copying preserves each side's power and Follow settings. All edits preview before saving. **Cancel** restores the saved curve.
 
-The four points follow [Orion's bedtime, early night, late night, and wake-up stages](https://orionsleep.com/pages/features). Enter them in order within 24 hours of bedtime. They may cross midnight. The graph shows targets. The pad takes time to reach them.
+The first four points follow [Orion's bedtime, early night, late night, and wake-up stages](https://orionsleep.com/pages/features). Enter all points in order within 24 hours of bedtime. They may cross midnight. The graph shows targets. The pad takes time to reach them.
 
-| Example night | Bedtime | Early night | Late night | Wake-up |
-| --- | --- | --- | --- | --- |
-| Time | 10:30 PM | 1:00 AM | 4:30 AM | 7:00 AM |
-| Target | 68 °F | 66 °F | 69 °F | 74 °F |
+| Example night | Bedtime | Early night | Late night | Wake-up | Daytime |
+| --- | --- | --- | --- | --- | --- |
+| Time | 10:30 PM | 1:00 AM | 4:30 AM | 7:00 AM | When empty or by 9 AM |
+| Target | 68 °F | 66 °F | 69 °F | 74 °F | 72 °F |
 
-At 10:30 PM this side turns on at 68 °F, even if the hub is off. With **Steps**, the first change is to 66 °F at 1 AM. With **Gradual**, the target drops to 67 °F at 11:45 PM and to 66 °F at 1 AM. A gradual curve uses 1 °F or 0.5 °C increments in the unit saved with the profile. At wake-up the target becomes 74 °F and adjustments end until the next bedtime. Power stays on.
+At 10:30 PM this side turns on at 68 °F, even if the hub is off. With **Steps**, the first change is to 66 °F at 1 AM. With **Gradual**, the target drops to 67 °F at 11:45 PM and to 66 °F at 1 AM. A gradual curve uses 1 °F or 0.5 °C increments in the unit saved with the profile.
 
-Try the [offline simulation](../examples/card.html) in a browser. **Next change** advances to the earliest change on either side. **No curves yet** starts fresh. Reloading or changing scenarios resets the demo. All demo controls use synthetic data.
+## Daytime
+
+Choose a temperature and the latest time for it to take effect. New curves include **Daytime** at 9 AM. On an existing four-point curve, tap **Add daytime**. To end the schedule at **Wake-up** again, choose **Curve options → Remove daytime** and save.
+
+In the example above, **Wake-up** sets 74 °F at 7 AM. The target changes to 72 °F **once**, in a single step even in **Gradual** mode.
+
+| What happens | When Daytime starts |
+| --- | --- |
+| The bed is already empty at 7 AM | At 7 AM, going straight to 72 °F |
+| The last person gets up at 7:40 AM | At 7:40 AM |
+| Someone stays in bed past 9 AM, or a sensor is unavailable | At 9 AM, provided the hub is online and the side is still running |
+
+Each side waits for its own **Wake-up**. Both sensors must give fresh, clear readings for an early change. **Follow occupancy** can stay off. If enabled, it still handles power separately and the daytime target goes to the bed before the delayed shutoff. The point never turns a side back on.
+
+A manual temperature or power change after **Wake-up** cancels that side’s pending Daytime change. A hub disconnect also cancels it and leaves the next bedtime scheduled. Editing a pending point replaces the deadline if the new time is still ahead. Adding a point after **Wake-up** starts it the following night.
+
+In the [offline simulation](../examples/card.html#daytime), choose **After wake-up** to start at Sam's 7:30 AM wake-up. Tap **Leave bed** to apply 72 °F immediately, or **Next change** to wait until 9 AM. Reload to try the other path.
 
 ## Change plans for tonight
 
@@ -57,7 +73,9 @@ Restart Home Assistant and refresh the dashboard. Your saved points, curve shape
 
 ## Entity and action reference
 
-Each side exposes a **Follow** switch, a **curve phase** sensor and a **next curve change** timestamp sensor. The timestamp is unknown when no change is pending. Phase attributes include `status`, `active`, `starts_at_bedtime`, `curve`, `revision`, `planned_temperature`, `next_at` and `next_temperature`. The `scheduled` status shows the next automatic start for an off side. The `starting` status means the hub is powering up. The two temperature attributes are in °C. Points in `curve` use the unit specified there.
+Each side exposes a **Follow** switch, a **curve phase** sensor and a **next curve change** timestamp sensor. The timestamp is unknown when no change is pending. Phase attributes include `status`, `active`, `starts_at_bedtime`, `daytime_pending`, `curve`, `revision`, `planned_temperature`, `next_at` and `next_temperature`. The `scheduled` status shows the next automatic start for an off side. The `starting` status means the hub is powering up. The two temperature attributes are in °C. Points in `curve` use the unit specified there.
+
+When `daytime_pending` is true, the phase is `wake_up` and `next_at` is the **latest** time for the change. After either trigger, the phase becomes `daytime` and the timestamp advances to the next bedtime. Omit the fifth point to keep the wake-up temperature.
 
 All curve actions target a Follow switch. Use `switch.turn_on` and `switch.turn_off` to enable and disable following. The integration also exposes `orion_sleep_local.hold_curve`, `orion_sleep_local.resume_curve` and `orion_sleep_local.skip_tonight`.
 
@@ -75,4 +93,5 @@ data:
     - {time: "01:00", temperature: 66}
     - {time: "04:30", temperature: 69}
     - {time: "07:00", temperature: 74}
+    - {time: "09:00", temperature: 72}
 ```

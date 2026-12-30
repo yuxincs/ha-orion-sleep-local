@@ -1,4 +1,4 @@
-"""Four local clock times define a recurring night, independent of Home Assistant.
+"""Four nightly points and an optional occupancy-triggered daytime point.
 
 Repeated wall times run once, at their first occurrence. Missing times snap to
 the end of the DST gap. If boundaries coincide, the latest phase wins. Gradual
@@ -7,11 +7,12 @@ changes are evenly spaced in elapsed time between these resolved boundaries.
 
 import re
 from bisect import bisect_right
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from itertools import pairwise
 
 PHASES = ("bedtime", "early_night", "late_night", "wake_up")
+CURVE_PHASES = (*PHASES, "daytime")
 _DAY = timedelta(days=1)
 _TIME = re.compile(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]")
 
@@ -88,8 +89,11 @@ class Curve:
         mode, unit, values = raw["mode"], raw["unit"], raw["points"]
         if mode not in ("steps", "gradual") or unit not in ("°C", "°F"):
             raise ValueError("Invalid profile mode or unit")
-        if not isinstance(values, list) or len(values) != len(PHASES):
-            raise ValueError("A profile requires four points")
+        if not isinstance(values, list) or len(values) not in (
+            len(PHASES),
+            len(CURVE_PHASES),
+        ):
+            raise ValueError("A profile requires four or five points")
         points = tuple(_Point.parse(value, unit) for value in values)
         bedtime = points[0].clock
         order = [(p.clock < bedtime, p.clock) for p in points]
@@ -114,14 +118,34 @@ class Curve:
     def _celsius(self, level: int) -> float:
         return level / 2 if self.unit == "°C" else round((level - 32) * 5 / 9, 2)
 
+    @property
+    def has_daytime(self) -> bool:
+        return len(self.points) == len(CURVE_PHASES)
+
     def phase_time(self, night: date, phase: str, tz: tzinfo) -> datetime:
         """Get a phase's UTC instant from the local date on which bedtime falls."""
-        clock = self.points[PHASES.index(phase)].clock
+        index = CURVE_PHASES.index(phase, 0, len(self.points))
+        clock = self.points[index].clock
         day = night + _DAY if clock < self.points[0].clock else night
         return _instant(day, clock, tz)
 
+    def daytime(self, wake: Snapshot, zone: tzinfo) -> Snapshot | None:
+        """Daytime is a single step with a deadline, never part of a ramp."""
+        if wake.phase != "wake_up" or not self.has_daytime:
+            return None
+        latest = self.phase_time(wake.night, "daytime", zone)
+        if latest >= wake.next_at:
+            # A DST gap can move this point onto the next bedtime.
+            return None
+        return replace(
+            wake,
+            phase="daytime",
+            phase_at=latest,
+            target=self._celsius(self.points[-1].level),
+        )
+
     def at(self, now: datetime) -> Snapshot:
-        """Find the current phase and next timer deadline from an aware local time."""
+        """Resolve the four clock-driven phases independently of occupancy."""
         zone = now.tzinfo
         if zone is None or now.utcoffset() is None:
             raise ValueError("A timezone-aware local time is required")

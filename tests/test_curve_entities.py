@@ -64,6 +64,7 @@ async def test_save_and_reload_both_sides(hass, hub):
     """Saving works offline. Reload preserves both profiles and pauses active ones."""
     left = profile()
     right = profile(mode="gradual", unit="°F", targets=(68, 69, 71, 72))
+    right["points"].append({"time": "09:00", "temperature": 68})
     await _action(hub, "save_curve", expected_revision=0, **left)
     assert _phase(hub, "right").attributes["curve"] is None
     await _action(hub, "save_curve", "right", **right)
@@ -228,6 +229,7 @@ async def test_follow_arms_next_bedtime_without_waking_the_side(hass, hub):
         {"expected_revision": -1},
         {"expected_revision": True},
         {"points": profile()["points"][:3]},
+        {"points": profile()["points"] + profile()["points"][:2]},
         profile(times=("24:00", "23:00", "03:00", "07:00")),
         profile(targets=(False, 21, 22, 23)),
     ],

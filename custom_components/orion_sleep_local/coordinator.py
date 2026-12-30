@@ -129,6 +129,8 @@ class OrionCoordinator(DataUpdateCoordinator[Status | None]):
         else:
             # Keep the latest clock and uptime without rewriting unchanged states.
             self.data = status
+        # Apply a pending daytime target before starting an empty-bed countdown.
+        self.curves.observe_occupancy()
         # A returning sleeper can still appear empty during arrival confirmation.
         self.occupancy_power.observe()
 

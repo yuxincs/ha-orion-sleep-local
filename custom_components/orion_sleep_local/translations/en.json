@@ -110,7 +110,8 @@
           "bedtime": "Bedtime",
           "early_night": "Early night",
           "late_night": "Late night",
-          "wake_up": "Wake-up"
+          "wake_up": "Wake-up",
+          "daytime": "Daytime"
         }
       },
       "right_curve_phase": {
@@ -120,7 +121,8 @@
           "bedtime": "Bedtime",
           "early_night": "Early night",
           "late_night": "Late night",
-          "wake_up": "Wake-up"
+          "wake_up": "Wake-up",
+          "daytime": "Daytime"
         }
       },
       "left_curve_next": { "name": "Next left curve change" },
@@ -147,11 +149,11 @@
   "services": {
     "save_curve": {
       "name": "Save temperature curve",
-      "description": "Save four daily temperature points without changing power. Enable Follow curve to turn this side on at bedtime.",
+      "description": "Save nightly temperatures and an optional daytime target. Enable Follow curve to turn this side on at bedtime.",
       "fields": {
         "mode": { "name": "Temperature changes", "description": "Change temperature at each phase or gradually between phases." },
         "unit": { "name": "Temperature unit" },
-        "points": { "name": "Curve points", "description": "Enter bedtime, early night, late night and wake-up in order. Use 24-hour local times and temperatures in 0.5 °C or 1 °F steps." },
+        "points": { "name": "Curve points", "description": "Enter bedtime, early night, late night and wake-up in order. An optional fifth point applies when the bed is empty after wake-up or at its time, whichever comes first. Use local HH:MM times and 0.5 °C or 1 °F steps." },
         "expected_revision": { "name": "Expected revision", "description": "Save only if this revision still matches the stored curve." }
       }
     },
@@ -178,7 +180,7 @@
     }
   },
   "exceptions": {
-    "invalid_curve": { "message": "Enter four times in order from bedtime to wake-up. Use 10–45 °C in half-degree steps or 50–113 °F in whole degrees." },
+    "invalid_curve": { "message": "Enter four or five times in order within 24 hours of bedtime. Use 10–45 °C in half-degree steps or 50–113 °F in whole degrees." },
     "curve_changed": { "message": "The curve changed while you were editing it. Reload the latest curve and try again." },
     "curve_not_saved": { "message": "Save a temperature curve for this side first." },
     "curve_inactive": { "message": "Enable the temperature curve for this side first." },

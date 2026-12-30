@@ -50,6 +50,7 @@ save_curve:
         - {time: "23:30", temperature: 21}
         - {time: "03:00", temperature: 22}
         - {time: "07:00", temperature: 24}
+        - {time: "09:00", temperature: 22}
       selector:
         object:
           multiple: true

@@ -46,6 +46,8 @@ class _Plan:
     paused: bool = False
     hold_until: datetime | None = None
     skip_until: datetime | None = None
+    daytime: Snapshot | None = None
+    daytime_applied: bool = False
     expected: float | None = None
     generation: int = 0
     cancel: Callable[[], None] | None = None
@@ -151,7 +153,11 @@ class CurveManager:
         return self._starting_bedtime or any(
             view.attributes["active"]
             or view.attributes["status"] == "starting"
-            or (view.next_at is not None and view.next_at <= dt_util.utcnow() + window)
+            or (
+                not view.attributes["daytime_pending"]
+                and view.next_at is not None
+                and view.next_at <= dt_util.utcnow() + window
+            )
             for view in self._views.values()
         )
 
@@ -174,6 +180,11 @@ class CurveManager:
         for side, plan in self._plans.items():
             if not plan.enabled:
                 continue
+            if preserve_bedtimes and plan.daytime:
+                # A lost report must never be interpreted as an empty bed.
+                # Drop this morning's adjustment, keeping the next bedtime.
+                plan.daytime = None
+                self._refresh(side)
             view = self._views[side]
             if (
                 preserve_bedtimes
@@ -220,6 +231,9 @@ class CurveManager:
                 (start for start in starts if start > utc),
                 key=lambda start: abs(start - previous),
             )
+        if plan.daytime:
+            updated = curve.daytime(curve.at(now), now.tzinfo)
+            plan.daytime = updated if updated and updated.phase_at > utc else None
         plan.curve = curve
         plan.revision += 1
         self._persist()
@@ -270,6 +284,11 @@ class CurveManager:
         else:
             state = "following" if active else "waiting"
             when, target = snapshot.next_at, snapshot.next_target
+        if state != "waiting" or not plan.curve or not plan.curve.has_daytime:
+            plan.daytime = None
+            plan.daytime_applied = False
+        elif plan.daytime:
+            when, target = plan.daytime.phase_at, plan.daytime.target
         if when and when.microsecond:
             # Keep the timer and whole-second timestamp sensor aligned without
             # applying a gradual step before the new level takes effect.
@@ -277,9 +296,10 @@ class CurveManager:
             assert plan.curve
             target = plan.curve.at(dt_util.as_local(when)).target
         show_phase = state in {"following", "waiting", "hold"}
+        phase = snapshot.phase if snapshot and show_phase else "none"
         self._views[side] = CurveView(
             enabled=plan.enabled,
-            phase=snapshot.phase if snapshot and show_phase else "none",
+            phase="daytime" if plan.daytime_applied else phase,
             next_at=when,
             attributes={
                 "curve": plan.curve.as_dict() if plan.curve else None,
@@ -287,6 +307,7 @@ class CurveManager:
                 "starts_at_bedtime": True,
                 "status": state,
                 "active": active and show_phase,
+                "daytime_pending": plan.daytime is not None,
                 "planned_temperature": (
                     snapshot.target if snapshot and active and show_phase else None
                 ),
@@ -304,17 +325,30 @@ class CurveManager:
             if self._closed or generation != plan.generation:
                 return
             plan.cancel = None
+            if plan.daytime:
+                self._finish_daytime(side)
+                return
             now = dt_util.now()
             assert plan.curve
             current = plan.curve.at(now)
-            self._changed(side)
-            if plan.paused or plan.skip_until or plan.hold_until:
-                return
             # No catch-up after sleep or a large wall-clock jump.
-            lag = now.astimezone(UTC) - due
-            if not timedelta() <= lag < _MAX_LAG or (
+            utc = now.astimezone(UTC)
+            if not timedelta() <= utc - due < _MAX_LAG or (
                 current.phase == "wake_up" and due != current.phase_at
             ):
+                self._changed(side)
+                return
+            if current.phase == "wake_up" and _running(self.bed.data, side):
+                # Only an actual wake-up event can arm this morning's point.
+                # Saving a curve or resuming during the day never does.
+                plan.daytime = plan.curve.daytime(current, now.tzinfo)
+                if plan.daytime and (
+                    self.bed.presence == "empty" or plan.daytime.phase_at <= utc
+                ):
+                    self._finish_daytime(side)
+                    return
+            self._changed(side)
+            if plan.paused or plan.skip_until or plan.hold_until:
                 return
             try:
                 if _running(self.bed.data, side):
@@ -330,6 +364,42 @@ class CurveManager:
                 _LOGGER.warning("Could not apply %s temperature curve: %s", side, err)
 
         plan.cancel = async_track_point_in_utc_time(self.bed.hass, fire, due)
+
+    @callback
+    def observe_occupancy(self) -> None:
+        """Only two fresh, clear sensors can bring a daytime point forward."""
+        if self._closed:
+            return
+        for side, plan in self._plans.items():
+            if plan.daytime and self.bed.presence == "empty":
+                self._finish_daytime(side)
+
+    def _finish_daytime(self, side: str) -> None:
+        """Claim the point once, cancelling its other trigger before yielding."""
+        plan = self._plans[side]
+        daytime = plan.daytime
+        assert daytime
+        plan.daytime = None
+        self._changed(side)
+        if dt_util.utcnow() >= min(
+            daytime.phase_at + _MAX_LAG, daytime.next_at
+        ) or not _running(self.bed.data, side):
+            return
+        generation = plan.generation
+
+        async def apply() -> None:
+            if self._closed or generation != plan.generation:
+                return
+            try:
+                await self._apply(side, daytime)
+            except HomeAssistantError as err:
+                _LOGGER.warning("Could not apply %s daytime temperature: %s", side, err)
+                return
+            if generation == plan.generation:
+                plan.daytime_applied = True
+                self._changed(side)
+
+        self.bed.hass.async_create_task(apply(), f"Orion {side} daytime temperature")
 
     async def _bedtime(
         self, side: str, current: Snapshot, due: datetime, now: datetime
@@ -460,6 +530,7 @@ class CurveManager:
         plan = self._plans[side]
         if not plan.curve or not plan.enabled or plan.paused or plan.skipping:
             return
+        plan.daytime = None
         if off:
             self._skip(side, upcoming=False)
         else:
@@ -505,6 +576,8 @@ class CurveManager:
                 current = plan.curve.at(dt_util.now())
                 if current.phase != "wake_up":
                     plan.hold_until = current.next_phase_at
+                else:
+                    plan.daytime = None
             else:
                 continue
             self._refresh(side, status)

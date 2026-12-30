@@ -4,6 +4,7 @@ import asyncio
 import json
 import shutil
 from collections.abc import AsyncIterator
+from datetime import timedelta
 from pathlib import Path
 
 import aiomqtt
@@ -12,7 +13,11 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from paho.mqtt.subscribeoptions import SubscribeOptions
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant_custom_component.common import (
+    MockConfigEntry,
+    async_fire_time_changed_exact,
+)
+from test_curve_runtime import BEDTIME, start
 from test_homeassistant import sensor
 
 from custom_components.orion_sleep_local.const import CONF_AUTO_OFF_DELAY, DOMAIN
@@ -205,3 +210,79 @@ async def test_occupancy_power_round_trip(hass: HomeAssistant, loopback, monkeyp
         await hass.async_block_till_done()
     assert hass.states.get(left).state == "heat_cool"
     assert entry.runtime_data.data.zones["right"].enabled is True
+
+
+@pytest.mark.freeze_time(BEDTIME - timedelta(seconds=10), tick=True)
+async def test_empty_bed_applies_fifth_point_before_shutoff(
+    hass: HomeAssistant, loopback, freezer
+):
+    """Apply the last point on departure and never restart an already cleared pad."""
+    entry, hub, left = loopback
+    bed = entry.runtime_data
+    await hass.config.async_set_time_zone("UTC")
+    bed.occupancy_power.set_enabled(True)
+    updated = asyncio.Event()
+    entry.async_on_unload(bed.async_add_listener(updated.set))
+    tick = 0
+
+    async def report(target, *, occupied=True, enabled=True):
+        nonlocal tick
+        tick += 1
+        status = json.loads(_status(target, enabled=enabled))
+        measured = status["temps"]["ib_left"] = 23 + tick / 10
+        status["sensors"] = {
+            "sensor1": sensor(tick, 0 if occupied else 5),
+            "sensor2": sensor(tick, 5),
+        }
+        await hub.publish("orion/SIM123/out", json.dumps(status), qos=1)
+        # Wait for this packet, not a timer update, before advancing the clock.
+        while bed.data is None or bed.data.zones["left"].temperature != measured:
+            await updated.wait()
+            updated.clear()
+
+    async def expect_command(payload):
+        command = await anext(hub.messages)
+        assert command.payload == payload
+        assert command.qos == 0 and not command.retain
+
+    async with asyncio.timeout(5):
+        await _report_until_ready(hass, hub, left, running=True)
+        await report(25.5)
+        await start(
+            bed.curves,
+            mode="steps",
+            points=((0, 19), (1, 20), (2, 21), (3, 23), (4, 22)),
+        )
+
+    # Keep both sensors live while HA fires the first four scheduled points.
+    for second in range(0, 181, 10):
+        freezer.tick(10)
+        async_fire_time_changed_exact(hass)
+        async with asyncio.timeout(5):
+            target = (19, 20, 21, 23)[second // 60]
+            if second % 60 == 0:
+                await expect_command(f"SET LEFT {target}".encode())
+            await report(target)
+            await hass.async_block_till_done()
+
+    async with asyncio.timeout(5):
+        assert hass.states.get(left).attributes["temperature"] == 23
+        await report(23, occupied=False)
+        await expect_command(b"SET LEFT 22")
+        await report(22, occupied=False)
+        await hass.async_block_till_done()
+        assert hass.states.get(left).state == "heat_cool"
+        assert hass.states.get(left).attributes["temperature"] == 22
+
+    # Confirm automatic shutoff after 30 s and cross the latest time still off.
+    for second in range(10, 61, 10):
+        freezer.tick(10)
+        async_fire_time_changed_exact(hass)
+        async with asyncio.timeout(5):
+            if second == 30:
+                await expect_command(b"CLEAR BOTH")
+            await report(22, occupied=False, enabled=second < 30)
+            await hass.async_block_till_done()
+    assert not len(hub.messages)
+    assert hass.states.get(left).state == "off"
+    assert hass.states.get(left).attributes["temperature"] == 22

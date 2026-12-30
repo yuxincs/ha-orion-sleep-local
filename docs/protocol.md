@@ -113,6 +113,8 @@ Targets are rounded to two decimal places and validated against the [published C
 
 At bedtime, a curve can start an off side when the latest report confirms normal fault, safety and water readings. Two simultaneous starts use `SET BOTH`. Before sending `SYSTEM ON`, the integration checks that every unrequested side is disabled and that the bedtime is still valid. Other curve changes require the selected side to be running.
 
+The optional [Daytime point](temperature-curve.md#daytime) uses existing occupancy reports and a local timer. After wake-up, the target changes when both pads report empty or the timer fires, whichever comes first. The integration sends one ordinary `SET` for that side if the target differs.
+
 With [Follow occupancy](../README.md#follow-occupancy) enabled, a confirmed arrival after two clear sensors can issue `SET BOTH` using the live `tec` setpoints, followed by `SYSTEM ON` if needed. A departure issues `CLEAR BOTH` only after both sensors have remained clear for the configured delay. The integration rechecks occupancy when the command reaches the front of the queue and before starting shared power. No extra MQTT subscriptions or polling are needed.
 
 In one local recording, all five individual `CLEAR LEFT` or `CLEAR RIGHT` operations left the corresponding setpoint unchanged while disabled. The whole-bed sequence has been tested in simulation. A [community hardware test](https://github.com/tdickman/orion-sleep-local-mqtt-home-assistant/blob/main/docs/live-test-report.md) found that rebooting the hub could reset both targets. The integration reads the current targets from the hub and skips automatic startup if either is missing or invalid.

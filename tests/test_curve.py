@@ -193,6 +193,44 @@ def test_gradual_targets_in_both_directions_and_flat_segments():
     assert wake.next_at == start + timedelta(days=1)
 
 
+@pytest.mark.parametrize("latest", ["06:59", "07:00", "22:00", "23:45"])
+def test_daytime_must_follow_wake_and_precede_next_bedtime(latest):
+    raw = profile()
+    raw["points"].append({"time": latest, "temperature": 24})
+    with pytest.raises(ValueError):
+        Curve.parse(raw)
+
+
+def test_daytime_holds_wake_target_even_in_gradual_mode():
+    raw = profile(mode="gradual", unit="°F", targets=(68, 66, 69, 74))
+    now = datetime(2026, 1, 2, 8, 45, tzinfo=NY)
+    original = Curve.parse(raw)
+    wake = original.at(now)
+    assert original.daytime(wake, NY) is None
+    raw["points"].append({"time": "09:00", "temperature": 72})
+    curve = Curve.parse(raw)
+    assert curve.as_dict() == raw
+    assert curve.at(now) == wake
+    assert wake.phase == "wake_up" and wake.target == 23.33
+    daytime = curve.daytime(wake, NY)
+    assert daytime.phase == "daytime" and daytime.target == 22.22
+    assert daytime.phase_at == datetime(2026, 1, 2, 14, tzinfo=UTC)
+    assert daytime.next_at == wake.next_at == datetime(2026, 1, 3, 3, tzinfo=UTC)
+    assert daytime.next_target == 20
+
+
+def test_daytime_resolves_dst_gaps_and_repeated_deadlines():
+    raw = profile(times=("20:00", "22:00", "23:00", "00:45"))
+    raw["points"].append({"time": "02:15", "temperature": 24})
+    curve = Curve.parse(raw)
+    wake = curve.at(datetime(2026, 3, 8, 1, tzinfo=NY))
+    assert curve.daytime(wake, NY).phase_at == datetime(2026, 3, 8, 7, tzinfo=UTC)
+    raw["points"][-1]["time"] = "01:15"
+    curve = Curve.parse(raw)
+    wake = curve.at(datetime(2026, 11, 1, 1, tzinfo=NY))
+    assert curve.daytime(wake, NY).phase_at == datetime(2026, 11, 1, 5, 15, tzinfo=UTC)
+
+
 def test_fahrenheit_steps_convert_individually_without_rounding_drift():
     curve = Curve.parse(profile(mode="gradual", unit="°F", targets=(68, 71, 68, 65)))
     start = datetime(2026, 1, 1, 22, tzinfo=UTC)
