@@ -4,6 +4,7 @@ import asyncio
 from datetime import timedelta
 
 import pytest
+from homeassistant.exceptions import ServiceValidationError
 from test_curve_runtime import BEDTIME, TOMORROW, start
 from test_curve_runtime import advance as advance
 from test_curve_runtime import curves as curves
@@ -174,17 +175,23 @@ async def test_edit_pending_point_replaces_deadline_without_writing(
     assert hub.commands[-1] == "SET LEFT 27"
 
 
-async def test_adding_or_reenabling_after_wake_does_not_arm_daytime(
-    hub, curves, report
-):
+async def test_cannot_remove_a_pending_daytime_point(hub, curves, report):
     await start(curves, mode="steps", points=POINTS)
     await stream(report, 190)
-    profile = curves.view("left").attributes["curve"]
-    last = profile["points"].pop()
-    await curves.save("left", profile)
-    assert curves.view("left").next_at == TOMORROW
-    profile["points"].append(last)
-    await curves.save("left", profile)
+    current = curves.view("left")
+    profile = current.attributes["curve"]
+    with pytest.raises(ServiceValidationError) as err:
+        await curves.save("left", {**profile, "points": profile["points"][:-1]})
+    assert err.value.translation_key == "invalid_curve"
+    assert curves.view("left") == current
+    assert hub.entry.options["temperature_curves"]["left"]["curve"] == profile
+    await report()
+    assert hub.commands[3:] == [DAYTIME]
+
+
+async def test_reenabling_after_wake_does_not_arm_daytime(hub, curves, report):
+    await start(curves, mode="steps", points=POINTS)
+    await stream(report, 190)
     await curves.control("left", "stop")
     await curves.control("left", "start")
     await stream(report, 60, right=5)

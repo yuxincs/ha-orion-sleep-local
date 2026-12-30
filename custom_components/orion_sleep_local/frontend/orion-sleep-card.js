@@ -481,8 +481,6 @@
     .point {display:grid; grid-template-columns:minmax(0,1fr) minmax(92px,1fr) minmax(130px,1.35fr); gap:6px; min-height:53px; align-items:center; border-top:1px solid var(--rule);}
     .point strong {font-weight:450; font-size:14px;}
     .point small {display:block; color:var(--muted); font-size:11px; letter-spacing:-.02em; line-height:1.2; margin-top:2px;}
-    .night .add-daytime {display:flex; width:100%; color:#c0cbff; font-size:14px; border-top:1px solid var(--rule); border-radius:0;}
-    .night .add-daytime .icon {width:16px; height:16px;}
     .night input {font:inherit; font-variant-numeric:inherit; color:inherit; box-sizing:border-box; background:none; border:0; border-radius:9px; letter-spacing:-.015em; }
     .night input:focus-visible {outline:2px solid #a8bcff; outline-offset:-2px;}
     .point input[type=time] {font-size:14px; min-width:0; max-width:100%; width:100%; text-align:center; min-height:42px; padding:0 2px; background:var(--soft); color:#dce0f2; cursor:pointer; }
@@ -512,8 +510,7 @@
     .adjust-all button {width:76px; font-size:13px; background:var(--soft);}
     @container (max-width:320px) { .adjust-all button {width:64px;} .adjust-all {font-size:13px;} }
     .night .when {margin:4px 0 0;font-size:13px;line-height:1.4; color:var(--muted);}
-    #curve-settings .copy, #curve-settings .remove-daytime {max-width:100%; color:#c0cbff; padding-inline:6px; overflow-wrap:anywhere;}
-    .curve-tools {display:flex; flex-wrap:wrap; justify-content:space-between;}
+    #curve-settings .copy {max-width:100%; color:#c0cbff; padding-inline:6px; overflow-wrap:anywhere;}
     .curve-save,.curve-run,.discard {border-top:1px solid var(--rule);padding-top:14px;}
     .curve-run b {font-size:15px; font-weight:500;}
     .follow {width:54px;position:relative;border-radius:22px;}
@@ -603,7 +600,7 @@
       !["steps", "gradual"].includes(curve.mode) ||
       !["°C", "°F"].includes(curve.unit) ||
       !Array.isArray(curve.points) ||
-      ![4, 5].includes(curve.points.length)
+      curve.points.length !== PHASES.length
     )
       return false;
     const [min, max, step] = limitsFor(curve.unit);
@@ -700,8 +697,8 @@
     // Daytime can move earlier when the bed empties. It is always a step.
     const wake = positions[DAYTIME - 1],
       daytime = positions[DAYTIME];
-    const step = daytime ? `H${daytime.x}V${daytime.y}` : "";
-    const conditional = daytime ? `M${wake.x} ${wake.y}${step}` : "";
+    const step = `H${daytime.x}V${daytime.y}`;
+    const conditional = `M${wake.x} ${wake.y}${step}`;
     return { positions, path: night + step, night, conditional, range, center };
   }
 
@@ -750,7 +747,6 @@
         </div>`,
         ).join("")}
       </div>
-      <button class="add-daytime" hidden>${icon("plus")}Add daytime</button>
       <div class="curve-options">
         <div class="segment" role="group" aria-label="Curve shape">
           <button data-shape="steps">${icon("stairs")}Steps</button>
@@ -761,10 +757,7 @@
       <div id="curve-settings" hidden>
         <div class="adjust-all">All times<div><button data-shift="-15" aria-label="15 minutes earlier">−15 min</button><button data-shift="15" aria-label="15 minutes later">+15 min</button></div></div>
         <div class="adjust-all">All temperatures<div><button data-temp="-1" aria-label="Cooler all night"></button><button data-temp="1" aria-label="Warmer all night"></button></div></div>
-        <div class="curve-tools">
-          <button class="copy" hidden></button>
-          <button class="remove-daytime" hidden>Remove daytime</button>
-        </div>
+        <button class="copy" hidden></button>
       </div>
       <div class="curve-message" aria-live="polite" hidden></div>
       <div class="conflict" hidden><button>Load saved curve</button></div>
@@ -823,25 +816,6 @@
       this.$(".conflict button").onclick = () => this.open(this.side);
       this.$(".settings").onclick = () =>
         this.settings(this.$("#curve-settings").hidden);
-      this.$(".add-daytime").onclick = () => {
-        const points = this.draft.points;
-        const wake = minutes(points.at(-1).time);
-        const untilBed = (minutes(points[0].time) - wake + 1440) % 1440;
-        points.push({
-          time: clockTime((wake + Math.min(120, untilBed - 1)) % 1440),
-          temperature: this.base,
-        });
-        this.populate();
-        this.edit();
-        this.rows[DAYTIME].querySelector("[type=time]").focus();
-      };
-      this.$(".remove-daytime").onclick = () => {
-        this.draft.points.pop();
-        this.populate();
-        this.settings(false);
-        this.edit();
-        this.$(".add-daytime").focus();
-      };
       for (const btn of this.dialog.querySelectorAll(
         "[data-shift],[data-temp]",
       )) {
@@ -900,7 +874,7 @@
         const value = field.valueAsNumber;
         const current = Number.isFinite(value)
           ? value
-          : (this.initial.points[i]?.temperature ?? this.base);
+          : this.initial.points[i].temperature;
         this.change(i, current + steps * this.step);
       };
       row
@@ -1093,7 +1067,7 @@
       const unit = this.card.unit;
       [this.min, this.max, this.step] = limitsFor(unit);
       const current = this.card.limits(side).target;
-      this.base =
+      const base =
         current === null
           ? unit === "°F"
             ? 72
@@ -1110,7 +1084,7 @@
             points: ["22:30", "01:00", "04:30", "07:00", "09:00"].map(
               (time) => ({
                 time,
-                temperature: this.base,
+                temperature: base,
               }),
             ),
           };
@@ -1124,13 +1098,8 @@
     }
 
     populate() {
-      const hasDaytime = !!this.draft.points[DAYTIME];
-      this.$(".add-daytime").hidden = hasDaytime;
-      this.$(".remove-daytime").hidden = !hasDaytime;
       this.rows.forEach((row, i) => {
         const item = this.draft.points[i];
-        row.hidden = this.knots[i].hidden = !item;
-        if (!item) return;
         row.querySelector("[type=time]").value = item.time;
         Object.assign(row.querySelector("[type=number]"), {
           min: this.min,
@@ -1193,7 +1162,6 @@
       line.setAttribute("stroke", flat ? "#b4c4ff" : "url(#line)");
       this.$(".under").setAttribute("d", path + " V113 H26Z");
       this.knots.forEach((knot, i) => {
-        if (!positions[i]) return;
         const { x, y } = positions[i];
         const temp = temps[i];
         const color = y < 46 ? "#ffb79d" : y > 70 ? "#94d3ff" : "#c0c9ff";
@@ -1254,7 +1222,6 @@
           ".point input,.curve-options button,#curve-settings button",
         )
         .forEach((input) => (input.disabled = locked));
-      this.$(".add-daytime").disabled = locked || !valid;
       for (const btn of this.dialog.querySelectorAll(
         "[data-shift],[data-temp]",
       )) {
@@ -1271,7 +1238,6 @@
       this.$(".close-night").disabled = !!this.busy;
       let temperatureError = false;
       this.rows.forEach((row, i) => {
-        if (!this.draft.points[i]) return;
         const { temperature: temp, time } = this.draft.points[i];
         const wrong =
           !Number.isFinite(temp) ||
@@ -1320,9 +1286,7 @@
           : !valid
             ? temperatureError
               ? `Use ${this.min}–${this.max}${this.draft.unit} in ${this.step}° steps.`
-              : this.draft.points[DAYTIME]
-                ? "Set times in order, with Daytime after Wake-up and before the next bedtime."
-                : "Set four times in order, within 24 hours of bedtime."
+              : "Set times in order, with Daytime after Wake-up and before the next bedtime."
             : this.error;
       message.hidden = !message.textContent || !!this.discard;
       const follow = this.$(".follow");
@@ -1372,7 +1336,7 @@
       if (
         this.saved &&
         curve.points.every(
-          (p, i) => p.temperature === this.initial.points[i]?.temperature,
+          (p, i) => p.temperature === this.initial.points[i].temperature,
         )
       ) {
         const original = this.data(this.side).curve;

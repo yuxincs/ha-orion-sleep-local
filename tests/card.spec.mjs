@@ -1236,7 +1236,7 @@ test("keeps the right curve under the right control when the left curve is unava
   await expect(action(page, "Sam")).toBeDisabled();
 });
 
-test("updates the four-point chart, validates overnight order, and saves to one side", async ({
+test("updates the five-point chart, validates overnight order, and saves to one side", async ({
   page,
 }) => {
   const left = action(page, "Alex temperature curve");
@@ -1253,7 +1253,7 @@ test("updates the four-point chart, validates overnight order, and saves to one 
   await expect(path).toHaveAttribute("d", /L/);
   await field.fill("06:00");
   await expect(action(page, "Save curve")).toBeDisabled();
-  await expect(editor(page)).toContainText("Set four times in order");
+  await expect(editor(page)).toContainText("Set times in order");
   await field.fill("00:30");
   await action(page, "Raise Early night temperature").click();
   await expect(degree(page, "Early night")).toHaveValue("67");
@@ -1285,6 +1285,7 @@ test("updates the four-point chart, validates overnight order, and saves to one 
           { time: "00:30", temperature: 67 },
           { time: "04:30", temperature: 69 },
           { time: "07:00", temperature: 74 },
+          { time: "09:00", temperature: 72 },
         ],
       },
     },
@@ -1293,27 +1294,38 @@ test("updates the four-point chart, validates overnight order, and saves to one 
   await expect(zone(page).locator(".target")).toHaveText("67°F");
 });
 
-test("adds, edits and removes Daytime without changing a four-point curve on open", async ({
+test("requires an editable Daytime on both sides with no add or remove controls", async ({
   page,
 }) => {
   await openCurve(page);
   const dialog = editor(page);
   const time = timeInput(page, "Daytime");
-  await expect(dialog.getByRole("slider")).toHaveCount(4);
-  await expect(time).toBeHidden();
-  await action(page, "Add daytime").click();
-  await expect(time).toHaveValue("09:00");
+  const temp = degree(page, "Daytime");
+  for (const name of ["Sam", "Alex"]) {
+    await action(page, name).click();
+    await expect(dialog.getByRole("slider")).toHaveCount(5);
+    await expect(dialog.getByText(/^(add|remove) daytime$/i)).toHaveCount(0);
+    await expect(time).toHaveValue("09:00");
+    await expect(temp).toHaveValue("72");
+    await expect(follow(page)).toBeChecked();
+  }
+  expect(await published(page)).toEqual([]);
   await expect(time).toHaveAccessibleDescription(
     /whole bed is empty after Wake-up/,
   );
   await expect(dialog.locator(".point small")).toHaveText("When empty or by");
-  await expect(degree(page, "Daytime")).toHaveValue("68");
-  for (const value of ["07:00", "06:59", "22:30", "23:45"]) {
+  for (const value of ["", "07:00", "06:59", "22:30", "23:45"]) {
     await time.fill(value);
     await expect(time).toHaveAttribute("aria-invalid", "true");
     await expect(action(page, "Save curve")).toBeDisabled();
   }
   await time.fill("09:45");
+  for (const value of ["", "49", "71.5", "114"]) {
+    await temp.fill(value);
+    await expect(temp).toHaveAttribute("aria-invalid", "true");
+    await expect(action(page, "Save curve")).toBeDisabled();
+  }
+  await temp.fill("68");
   const dot = dialog.getByRole("slider", { name: "Daytime curve point" });
   await dot.press("ArrowUp");
   await action(page, "Raise Daytime temperature").click();
@@ -1329,13 +1341,14 @@ test("adds, edits and removes Daytime without changing a four-point curve on ope
   const saved = (await published(page))[0].data.points;
   expect(saved).toHaveLength(5);
   expect(saved[4]).toEqual({ time: "09:45", temperature: 70 });
-  await action(page, "Curve options").click();
-  await action(page, "Remove daytime").click();
-  await expect(time).toBeHidden();
-  await expect(dialog.getByRole("slider")).toHaveCount(4);
-  await action(page, "Save curve").click();
-  await expect(action(page, "Add daytime")).toBeVisible();
-  expect((await published(page))[1].data.points).toEqual(saved.slice(0, 4));
+  await action(page, "Close curve editor").click();
+  await openCurve(page);
+  await expect(time).toHaveValue("09:45");
+  await expect(temp).toHaveValue("70");
+  await action(page, "Sam").click();
+  await expect(time).toHaveValue("09:00");
+  await expect(temp).toHaveValue("72");
+  expect(await published(page)).toHaveLength(1);
 });
 
 test("opens the Daytime preview with both curve buttons on first load", async ({
@@ -1343,7 +1356,9 @@ test("opens the Daytime preview with both curve buttons on first load", async ({
 }) => {
   await page.goto("about:blank");
   await page.goto(demo.href + "#daytime");
-  await expect(action(page, "Alex temperature curve")).toBeVisible();
+  await expect(action(page, "Alex temperature curve")).toHaveText(
+    "72° by 9 AM",
+  );
   await expect(action(page, "Sam temperature curve")).toHaveText("72° by 9 AM");
   await expect(action(page, "Leave bed")).toBeVisible();
 });
@@ -1361,6 +1376,7 @@ for (const trigger of ["Leave bed", "Next change"]) {
         for (let i = 0; i < 6; i++) await action(page, "Next change").click();
       }
       await expect(target).toHaveText("80°F");
+      await expect(zone(page).locator(".target")).toHaveText("74°F");
       await expect(plan).toHaveText("72° by 9 AM");
       await openCurve(page, "Sam");
       await expect(follow(page)).toHaveAccessibleDescription(
@@ -1372,6 +1388,7 @@ for (const trigger of ["Leave bed", "Next change"]) {
       await action(page, trigger).click();
       await expect(action(page, "Leave bed")).toBeHidden();
       await expect(target).toHaveText("72°F");
+      await expect(zone(page).locator(".target")).toHaveText("72°F");
       await expect(plan).toHaveText("78° at 10:45 PM");
       await openCurve(page, "Sam");
       await expect(current).toHaveText("Daytime");
@@ -1770,7 +1787,6 @@ test("curve options adjust the whole night and the next change applies automatic
   await action(page, "Curve options").click();
   const options = editor(page).locator("#curve-settings");
   await expect(options.getByRole("button")).toHaveCount(5);
-  await expect(options.locator(".remove-daytime")).toBeHidden();
   for (const name of [
     "15 minutes earlier",
     "15 minutes later",
@@ -1782,6 +1798,8 @@ test("curve options adjust the whole night and the next change applies automatic
   }
   await action(options, "15 minutes later").click();
   await action(options, "Warmer all night").click();
+  await expect(timeInput(page, "Daytime")).toHaveValue("09:15");
+  await expect(degree(page, "Daytime")).toHaveValue("73");
   await action(page, "Save curve").click();
   await action(page, "Close curve editor").click();
   const left = action(page, "Alex temperature curve");
@@ -1806,17 +1824,18 @@ test("curve options adjust the whole night and the next change applies automatic
   ]);
 });
 
-test("removing Daytime in another display unit preserves the nightly targets", async ({
+test("editing the Daytime time in another unit preserves all five temperatures", async ({
   page,
 }) => {
   await page.locator("#unit").selectOption("°C");
   await openCurve(page, "Sam");
-  await action(page, "Curve options").click();
-  await action(page, "Remove daytime").click();
+  await expect(degree(page, "Daytime")).toHaveValue("22");
+  await timeInput(page, "Daytime").fill("10:30");
   await action(page, "Save curve").click();
   const saved = (await published(page))[0].data;
   expect(saved.unit).toBe("°F");
-  expect(saved.points.map((p) => p.temperature)).toEqual([78, 74, 76, 80]);
+  expect(saved.points.map((p) => p.temperature)).toEqual([78, 74, 76, 80, 72]);
+  expect(saved.points[4].time).toBe("10:30");
 });
 
 test("time-only edits preserve source temperatures across display unit changes", async ({

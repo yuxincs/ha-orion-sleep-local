@@ -11,6 +11,7 @@ from homeassistant.exceptions import ServiceNotSupported
 from homeassistant.helpers import service
 
 from .const import DOMAIN
+from .curve import CURVE_PHASES
 from .switch import FollowCurve
 
 _CONTROLS = {
@@ -42,7 +43,9 @@ _SAVE_SCHEMA: dict[str | vol.Marker, Any] = {
     vol.Required("unit"): vol.In(
         (UnitOfTemperature.CELSIUS, UnitOfTemperature.FAHRENHEIT)
     ),
-    vol.Required("points"): vol.All(list, vol.Length(min=4, max=5), [_POINT]),
+    vol.Required("points"): vol.All(
+        list, vol.Length(min=len(CURVE_PHASES), max=len(CURVE_PHASES)), [_POINT]
+    ),
     vol.Optional("expected_revision"): _revision,
 }
 

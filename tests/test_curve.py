@@ -12,8 +12,8 @@ NY = ZoneInfo("America/New_York")
 
 
 def profile(
-    times=("22:00", "23:00", "03:00", "07:00"),
-    targets=(20, 21, 19.5, 19.5),
+    times=("22:00", "23:00", "03:00", "07:00", "09:00"),
+    targets=(20, 21, 19.5, 19.5, 19.5),
     mode="steps",
     unit="°C",
 ):
@@ -29,7 +29,7 @@ def profile(
 
 @pytest.mark.parametrize(
     ("unit", "targets"),
-    [("°C", (10, 20.5, 30, 45.0)), ("°F", (50, 68.0, 69, 113))],
+    [("°C", (10, 20.5, 30, 45.0, 23.5)), ("°F", (50, 68.0, 69, 113, 77))],
 )
 def test_round_trip_and_no_mutable_references(unit, targets):
     data = profile(unit=unit, targets=targets)
@@ -55,6 +55,7 @@ def test_round_trip_and_no_mutable_references(unit, targets):
         profile(unit="C"),
         profile() | {"points": None},
         profile() | {"points": profile()["points"][:3]},
+        profile() | {"points": profile()["points"][:4]},
         profile() | {"points": profile()["points"] * 2},
     ],
 )
@@ -91,17 +92,17 @@ def test_reject_bad_point_shape(point):
 )
 def test_require_strict_local_clock(value):
     with pytest.raises(ValueError):
-        Curve.parse(profile(times=("22:00", "23:00", value, "07:00")))
+        Curve.parse(profile(times=("22:00", "23:00", value, "07:00", "09:00")))
 
 
 @pytest.mark.parametrize(
     "times",
     [
-        ("22:00", "22:00", "02:00", "07:00"),
-        ("22:00", "00:00", "00:00", "07:00"),
-        ("22:00", "23:00", "02:00", "22:00"),
-        ("22:00", "02:00", "01:00", "07:00"),
-        ("22:00", "23:00", "02:00", "23:30"),
+        ("22:00", "22:00", "02:00", "07:00", "09:00"),
+        ("22:00", "00:00", "00:00", "07:00", "09:00"),
+        ("22:00", "23:00", "02:00", "22:00", "23:00"),
+        ("22:00", "02:00", "01:00", "07:00", "09:00"),
+        ("22:00", "23:00", "02:00", "23:30", "09:00"),
     ],
 )
 def test_reject_non_increasing_or_multiple_day_times(times):
@@ -129,7 +130,52 @@ def test_reject_non_increasing_or_multiple_day_times(times):
 def test_reject_out_of_range_or_off_grid_temperature(unit, value):
     good = 68 if unit == "°F" else 20
     with pytest.raises(ValueError):
-        Curve.parse(profile(unit=unit, targets=(good, value, good, good)))
+        Curve.parse(profile(unit=unit, targets=(good, value, good, good, good)))
+
+
+@pytest.mark.parametrize(
+    ("night", "upgraded"),
+    [
+        (
+            ("22:00", "23:00", "03:00", "07:00"),
+            ("22:00", "23:00", "03:00", "07:00", "09:00"),
+        ),
+        (
+            ("14:00", "17:00", "20:00", "23:00"),
+            ("14:00", "17:00", "20:00", "23:00", "01:00"),
+        ),
+        (
+            ("01:00", "03:00", "19:00", "23:30"),
+            ("01:00", "03:00", "19:00", "23:30", "00:59"),
+        ),
+        (
+            ("00:02", "10:00", "14:00", "00:01"),
+            ("00:02", "10:00", "14:00", "00:00", "00:01"),
+        ),
+        (
+            ("00:02", "23:59", "00:00", "00:01"),
+            ("00:02", "23:58", "23:59", "00:00", "00:01"),
+        ),
+    ],
+)
+def test_only_stored_nights_gain_daytime(night, upgraded):
+    """Preserve the wake temperature, even when little time remains before bed."""
+    original = profile(times=night, targets=(23.5, 20, 21, 25.5))
+    with pytest.raises(ValueError, match="five points"):
+        Curve.parse(original)
+    migrated = Curve.parse(original, from_storage=True)
+    assert migrated.as_dict() == profile(
+        times=upgraded, targets=(23.5, 20, 21, 25.5, 25.5)
+    )
+    assert len(original["points"]) == 4
+    assert Curve.parse(migrated.as_dict()) == migrated
+    assert Curve.parse(migrated.as_dict(), from_storage=True) == migrated
+
+
+def test_invalid_legacy_night_cannot_become_a_valid_profile():
+    raw = profile(times=("22:00", "03:00", "23:00", "07:00"), targets=(23, 20, 21, 25))
+    with pytest.raises(ValueError, match="Times must increase"):
+        Curve.parse(raw, from_storage=True)
 
 
 def test_require_aware_clock():
@@ -196,21 +242,18 @@ def test_gradual_targets_in_both_directions_and_flat_segments():
 @pytest.mark.parametrize("latest", ["06:59", "07:00", "22:00", "23:45"])
 def test_daytime_must_follow_wake_and_precede_next_bedtime(latest):
     raw = profile()
-    raw["points"].append({"time": latest, "temperature": 24})
+    raw["points"][-1]["time"] = latest
     with pytest.raises(ValueError):
         Curve.parse(raw)
 
 
 def test_daytime_holds_wake_target_even_in_gradual_mode():
-    raw = profile(mode="gradual", unit="°F", targets=(68, 66, 69, 74))
-    now = datetime(2026, 1, 2, 8, 45, tzinfo=NY)
-    original = Curve.parse(raw)
-    wake = original.at(now)
-    assert original.daytime(wake, NY) is None
-    raw["points"].append({"time": "09:00", "temperature": 72})
+    raw = profile(mode="gradual", unit="°F", targets=(68, 66, 69, 74, 72))
     curve = Curve.parse(raw)
     assert curve.as_dict() == raw
-    assert curve.at(now) == wake
+    first = curve.at(datetime(2026, 1, 2, 3, tzinfo=NY))
+    assert curve.daytime(first, NY) is None
+    wake = curve.at(datetime(2026, 1, 2, 8, 45, tzinfo=NY))
     assert wake.phase == "wake_up" and wake.target == 23.33
     daytime = curve.daytime(wake, NY)
     assert daytime.phase == "daytime" and daytime.target == 22.22
@@ -220,8 +263,7 @@ def test_daytime_holds_wake_target_even_in_gradual_mode():
 
 
 def test_daytime_resolves_dst_gaps_and_repeated_deadlines():
-    raw = profile(times=("20:00", "22:00", "23:00", "00:45"))
-    raw["points"].append({"time": "02:15", "temperature": 24})
+    raw = profile(times=("20:00", "22:00", "23:00", "00:45", "02:15"))
     curve = Curve.parse(raw)
     wake = curve.at(datetime(2026, 3, 8, 1, tzinfo=NY))
     assert curve.daytime(wake, NY).phase_at == datetime(2026, 3, 8, 7, tzinfo=UTC)
@@ -232,7 +274,9 @@ def test_daytime_resolves_dst_gaps_and_repeated_deadlines():
 
 
 def test_fahrenheit_steps_convert_individually_without_rounding_drift():
-    curve = Curve.parse(profile(mode="gradual", unit="°F", targets=(68, 71, 68, 65)))
+    curve = Curve.parse(
+        profile(mode="gradual", unit="°F", targets=(68, 71, 68, 65, 73))
+    )
     start = datetime(2026, 1, 1, 22, tzinfo=UTC)
     steps = [curve.at(start + timedelta(minutes=n)) for n in (0, 20, 40, 60)]
     assert [s.target for s in steps] == [20.0, 20.56, 21.11, 21.67]
@@ -243,8 +287,8 @@ def test_fahrenheit_steps_convert_individually_without_rounding_drift():
 def test_subsecond_deadlines_always_advance_and_hit_the_endpoint():
     curve = Curve.parse(
         profile(
-            times=("00:00", "00:01", "00:02", "00:03"),
-            targets=(10, 45, 10, 20),
+            times=("00:00", "00:01", "00:02", "00:03", "00:04"),
+            targets=(10, 45, 10, 20, 19),
             mode="gradual",
         )
     )
@@ -262,7 +306,7 @@ def test_subsecond_deadlines_always_advance_and_hit_the_endpoint():
 
 
 def test_spring_gap_collapses_missing_events_to_latest_phase():
-    curve = Curve.parse(profile(times=("22:00", "02:10", "02:50", "07:00")))
+    curve = Curve.parse(profile(times=("22:00", "02:10", "02:50", "07:00", "09:00")))
     transition = datetime(2026, 3, 8, 7, tzinfo=UTC)
     before = curve.at(datetime(2026, 3, 8, 1, 59, tzinfo=NY))
     assert before.next_at == before.next_phase_at == transition
@@ -274,7 +318,7 @@ def test_spring_gap_collapses_missing_events_to_latest_phase():
 
 
 def test_phase_time_resolves_named_events_on_the_bedtime_date():
-    curve = Curve.parse(profile(times=("02:15", "03:45", "22:00", "01:15")))
+    curve = Curve.parse(profile(times=("02:15", "03:45", "22:00", "01:15", "01:45")))
     night = date(2026, 3, 8)
     assert curve.phase_time(night, "bedtime", NY) == datetime(2026, 3, 8, 7, tzinfo=UTC)
     assert curve.phase_time(night, "wake_up", NY) == datetime(
@@ -287,8 +331,8 @@ def test_phase_time_resolves_named_events_on_the_bedtime_date():
 def test_skipped_bedtime_preserves_hold_then_uses_the_first_effective_target():
     curve = Curve.parse(
         profile(
-            times=("02:10", "02:30", "03:00", "07:00"),
-            targets=(20, 21, 19.5, 22.5),
+            times=("02:10", "02:30", "03:00", "07:00", "09:00"),
+            targets=(20, 21, 19.5, 22.5, 21),
             mode="gradual",
         )
     )
@@ -303,8 +347,8 @@ def test_skipped_bedtime_preserves_hold_then_uses_the_first_effective_target():
 def test_gradual_dst_changes_use_elapsed_time():
     curve = Curve.parse(
         profile(
-            times=("01:00", "04:00", "05:00", "07:00"),
-            targets=(20, 22, 21, 20),
+            times=("01:00", "04:00", "05:00", "07:00", "09:00"),
+            targets=(20, 22, 21, 20, 22),
             mode="gradual",
         )
     )
@@ -317,7 +361,7 @@ def test_gradual_dst_changes_use_elapsed_time():
 
 
 def test_fall_back_never_restarts_a_night():
-    curve = Curve.parse(profile(times=("01:30", "01:45", "04:00", "07:00")))
+    curve = Curve.parse(profile(times=("01:30", "01:45", "04:00", "07:00", "09:00")))
     first = datetime(2026, 11, 1, 1, 15, tzinfo=NY)
     assert curve.at(first).night == date(2026, 10, 31)
     repeated = curve.at(first.replace(fold=1))

@@ -31,7 +31,7 @@ async def arm(curves, side="left", target=19):
         curves,
         side=side,
         mode="steps",
-        points=((1, target), (2, 20), (3, 21), (0, 23)),
+        points=((1, target), (2, 20), (3, 21), (-1, 23), (0, 22)),
     )
 
 
@@ -150,10 +150,12 @@ async def test_cancel_or_change_before_bedtime(hub, idle, advance, source):
 
 
 async def test_skip_expires_at_next_bedtime_when_off(hub, curves, advance):
-    await start(curves, mode="steps", points=((2, 22), (3, 20), (4, 22), (1, 23)))
+    await start(
+        curves, mode="steps", points=((3, 22), (4, 20), (5, 22), (1, 23), (2, 21))
+    )
     await hub.call("climate", "left", "turn_off")
     assert curves.view("left").attributes["status"] == "skipped"
-    await advance(119)
+    await advance(179)
     assert hub.commands == ["CLEAR LEFT"]
     await advance(1)
     assert hub.commands == ["CLEAR LEFT", "SET LEFT 22"]

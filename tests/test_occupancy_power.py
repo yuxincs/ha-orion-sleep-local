@@ -487,7 +487,10 @@ async def test_later_wake_time_controls_whole_bed(hub, report, curves):
     await enable(hub, delay=5)
     await start(curves, mode="steps")
     await start(
-        curves, side="right", mode="steps", points=((0, 22), (1, 21), (2, 20), (4, 24))
+        curves,
+        side="right",
+        mode="steps",
+        points=((0, 22), (1, 21), (2, 20), (4, 24), (5, 24)),
     )
     await depart(report)
     for _ in range(23):

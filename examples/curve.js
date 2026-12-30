@@ -10,6 +10,7 @@ const demoCurves = (() => {
       ["01:00", 66],
       ["04:30", 69],
       ["07:00", 74],
+      ["09:00", 72],
     ],
     right: [
       ["22:45", 78],
@@ -63,7 +64,7 @@ const demoCurves = (() => {
     return {
       phase: phases[i],
       active,
-      daytime_pending: i === 3 && points.length === 5,
+      daytime_pending: i === 3,
       nextPhase,
       nextNight: bedtime + day,
       target: celsius(target),
@@ -227,6 +228,8 @@ const demoCurves = (() => {
         throw new Error(
           "The curve changed. Reopen it to edit the latest version.",
         );
+      if (!Array.isArray(points) || points.length !== phases.length)
+        throw new Error("A curve requires five points.");
       plan.curve = { mode, unit, points: structuredClone(points) };
       plan.daytimePending &&=
         running(side) && snapshot(plan.curve).daytime_pending;

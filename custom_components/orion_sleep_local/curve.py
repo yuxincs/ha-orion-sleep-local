@@ -1,4 +1,4 @@
-"""Four nightly points and an optional occupancy-triggered daytime point.
+"""Four nightly points followed by an occupancy-triggered daytime step.
 
 Repeated wall times run once, at their first occurrence. Missing times snap to
 the end of the DST gap. If boundaries coincide, the latest phase wins. Gradual
@@ -73,6 +73,25 @@ def _instant(day: date, clock: time, zone: tzinfo) -> datetime:
     return end
 
 
+def _upgrade_four_points(points: tuple[_Point, ...]) -> tuple[_Point, ...]:
+    """Keep the wake target and place Daytime up to two hours after wake-up."""
+
+    def shift(point: _Point, minutes: int) -> _Point:
+        total = point.clock.hour * 60 + point.clock.minute + minutes
+        return replace(point, clock=time(*divmod(total % 1440, 60)))
+
+    bedtime, wake = points[0].clock, points[-1].clock
+    gap = ((bedtime.hour - wake.hour) * 60 + bedtime.minute - wake.minute) % 1440
+    updated = [*points, shift(points[-1], min(120, gap - 1))]
+    # A 23 h 59 min legacy night has no free minute. Keep bedtime fixed
+    # and move only the colliding points one minute earlier.
+    for i in range(len(points) - 1, 0, -1):
+        if updated[i].clock != updated[i + 1].clock:
+            break
+        updated[i] = shift(updated[i], -1)
+    return tuple(updated)
+
+
 @dataclass(frozen=True, slots=True)
 class Curve:
     """One recurring profile in the user's chosen display unit."""
@@ -82,23 +101,25 @@ class Curve:
     points: tuple[_Point, ...]
 
     @classmethod
-    def parse(cls, raw: object) -> Curve:
+    def parse(cls, raw: object, *, from_storage: bool = False) -> Curve:
         """Validate the complete profile, including a single wrap at midnight."""
         if not isinstance(raw, dict) or raw.keys() != {"mode", "unit", "points"}:
             raise ValueError("A profile requires only mode, unit and points")
         mode, unit, values = raw["mode"], raw["unit"], raw["points"]
         if mode not in ("steps", "gradual") or unit not in ("°C", "°F"):
             raise ValueError("Invalid profile mode or unit")
-        if not isinstance(values, list) or len(values) not in (
-            len(PHASES),
-            len(CURVE_PHASES),
+        if not isinstance(values, list) or (
+            len(values) != len(CURVE_PHASES)
+            and not (from_storage and len(values) == len(PHASES))
         ):
-            raise ValueError("A profile requires four or five points")
+            raise ValueError("A profile requires five points")
         points = tuple(_Point.parse(value, unit) for value in values)
         bedtime = points[0].clock
         order = [(p.clock < bedtime, p.clock) for p in points]
         if any(a >= b for a, b in pairwise(order)):
             raise ValueError("Times must increase from bedtime until the next bedtime")
+        if len(points) == len(PHASES):
+            points = _upgrade_four_points(points)
         return cls(mode, unit, points)
 
     def as_dict(self) -> dict[str, object]:
@@ -118,20 +139,16 @@ class Curve:
     def _celsius(self, level: int) -> float:
         return level / 2 if self.unit == "°C" else round((level - 32) * 5 / 9, 2)
 
-    @property
-    def has_daytime(self) -> bool:
-        return len(self.points) == len(CURVE_PHASES)
-
     def phase_time(self, night: date, phase: str, tz: tzinfo) -> datetime:
         """Get a phase's UTC instant from the local date on which bedtime falls."""
-        index = CURVE_PHASES.index(phase, 0, len(self.points))
+        index = CURVE_PHASES.index(phase)
         clock = self.points[index].clock
         day = night + _DAY if clock < self.points[0].clock else night
         return _instant(day, clock, tz)
 
     def daytime(self, wake: Snapshot, zone: tzinfo) -> Snapshot | None:
         """Daytime is a single step with a deadline, never part of a ramp."""
-        if wake.phase != "wake_up" or not self.has_daytime:
+        if wake.phase != "wake_up":
             return None
         latest = self.phase_time(wake.night, "daytime", zone)
         if latest >= wake.next_at:

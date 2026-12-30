@@ -63,8 +63,7 @@ async def test_curve_discovery_offline(hass, hub):
 async def test_save_and_reload_both_sides(hass, hub):
     """Saving works offline. Reload preserves both profiles and pauses active ones."""
     left = profile()
-    right = profile(mode="gradual", unit="°F", targets=(68, 69, 71, 72))
-    right["points"].append({"time": "09:00", "temperature": 68})
+    right = profile(mode="gradual", unit="°F", targets=(68, 69, 71, 72, 68))
     await _action(hub, "save_curve", expected_revision=0, **left)
     assert _phase(hub, "right").attributes["curve"] is None
     await _action(hub, "save_curve", "right", **right)
@@ -104,20 +103,29 @@ async def test_save_and_reload_both_sides(hass, hub):
 
 
 async def test_upgrade_keeps_profiles_and_requires_explicit_resume(hass, hub):
-    """An enabled 0.4 profile stays paused even with the bed already running."""
+    """Add a Daytime hold on both sides and keep enabled curves paused."""
     left = {"curve": profile(mode="gradual"), "revision": 8, "enabled": True}
     right = {
-        "curve": profile(unit="°F", targets=(68, 69, 70, 72)),
+        "curve": profile(unit="°F", targets=(68, 69, 70, 72, 72)),
         "revision": 3,
         "enabled": False,
     }
+
+    def legacy(saved, execution):
+        curve = saved["curve"]
+        return {
+            **saved,
+            "execution": execution,
+            "curve": {**curve, "points": curve["points"][:4]},
+        }
+
     hass.config_entries.async_update_entry(
         hub.entry,
         options={
             "other": "preserved",
             "temperature_curves": {
-                "left": {**left, "execution": "automation"},
-                "right": {**right, "execution": "automatic"},
+                "left": legacy(left, "automation"),
+                "right": legacy(right, "automatic"),
             },
         },
     )
@@ -167,7 +175,7 @@ async def test_follow_curve(hass, hub):
     assert attrs["next_temperature"] == 21
     assert hub.state("sensor", "left_curve_next").state == attrs["next_at"]
 
-    edited = profile(targets=(20.5, 21, 19.5, 19.5))
+    edited = profile(targets=(20.5, 21, 19.5, 19.5, 21))
     await _action(hub, "save_curve", expected_revision=1, **edited)
     with pytest.raises(ServiceValidationError) as err:
         await _action(hub, "save_curve", expected_revision=1, **profile())
@@ -198,7 +206,7 @@ async def test_follow_arms_next_bedtime_without_waking_the_side(hass, hub):
     """Resume while off re-arms the next bedtime without starting early."""
     hub.push()
     await hass.async_block_till_done()
-    right = profile(unit="°F", targets=(68, 69, 70, 72))
+    right = profile(unit="°F", targets=(68, 69, 70, 72, 72))
     await _action(hub, "save_curve", "right", **right)
     assert _phase(hub, "right").attributes["starts_at_bedtime"]
     await hub.call("switch", "right_follow_curve", "turn_on")
@@ -229,9 +237,10 @@ async def test_follow_arms_next_bedtime_without_waking_the_side(hass, hub):
         {"expected_revision": -1},
         {"expected_revision": True},
         {"points": profile()["points"][:3]},
+        {"points": profile()["points"][:4]},
         {"points": profile()["points"] + profile()["points"][:2]},
-        profile(times=("24:00", "23:00", "03:00", "07:00")),
-        profile(targets=(False, 21, 22, 23)),
+        profile(times=("24:00", "23:00", "03:00", "07:00", "09:00")),
+        profile(targets=(False, 21, 22, 23, 21)),
     ],
 )
 async def test_save_schema(hub, invalid):
@@ -245,7 +254,7 @@ async def test_invalid_curve_and_quiet_target(hass, hub):
     hub.push()
     await hass.async_block_till_done()
     with pytest.raises(ServiceValidationError) as err:
-        await _action(hub, "save_curve", **profile(targets=(20.25, 21, 22, 23)))
+        await _action(hub, "save_curve", **profile(targets=(20.25, 21, 22, 23, 21)))
     assert err.value.translation_key == "invalid_curve"
     with pytest.raises(ServiceNotSupported):
         await hass.services.async_call(

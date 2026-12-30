@@ -99,7 +99,7 @@ async def test_interrupted_gradual_step_yields_to_current_target(
 async def test_delayed_bedtime_starts_at_current_gradual_target(
     hass, hub, idle, interrupt, freezer, applied
 ):
-    await start(idle, points=((1, 19), (2, 21), (3, 22), (0, 23)))
+    await start(idle, points=((1, 19), (2, 21), (3, 22), (-1, 23), (0, 22)))
     await interrupt(60, "SET LEFT 19")
     freezer.tick(timedelta(seconds=31))
     if applied:

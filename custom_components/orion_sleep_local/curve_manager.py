@@ -120,7 +120,7 @@ class CurveManager:
 
     @staticmethod
     def _restore(item: dict[str, Any]) -> _Plan:
-        curve = Curve.parse(item["curve"])
+        curve = Curve.parse(item["curve"], from_storage=True)
         revision = item["revision"]
         if type(revision) is not int or revision < 1:
             raise ValueError
@@ -302,7 +302,7 @@ class CurveManager:
         else:
             state = "following" if active else "waiting"
             when, target = snapshot.next_at, snapshot.next_target
-        if state != "waiting" or not plan.curve or not plan.curve.has_daytime:
+        if state != "waiting":
             plan.daytime = None
             plan.daytime_applied = False
         elif plan.daytime:

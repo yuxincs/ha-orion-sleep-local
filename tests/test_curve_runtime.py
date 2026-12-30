@@ -44,13 +44,16 @@ async def start(
     *,
     side="left",
     mode="gradual",
-    points=((0, 22), (1, 20), (2, 21), (3, 23)),
+    points=((0, 22), (1, 20), (2, 21), (3, 23), (5, 23)),
 ):
     profile = {
         "unit": "°C",
         "mode": mode,
         "points": [
-            {"time": f"22:{minute:02d}", "temperature": target}
+            {
+                "time": (BEDTIME + timedelta(minutes=minute)).strftime("%H:%M"),
+                "temperature": target,
+            }
             for minute, target in points
         ],
     }
@@ -77,9 +80,16 @@ async def test_deadlines_through_wake(hub, curves, advance, mode, targets):
     assert hub.commands == [f"SET LEFT {t}" for t in targets]
     wake = curves.view("left")
     assert wake.phase == "wake_up" and wake.attributes["status"] == "waiting"
-    assert wake.next_at == TOMORROW
-    assert wake.attributes["next_temperature"] == 22
+    assert wake.next_at == BEDTIME + timedelta(minutes=5)
+    assert wake.attributes["next_temperature"] == 23
     assert hub.state("climate", "left").attributes["temperature"] == 23
+    # Upgraded profiles hold the same target. The phase advances without a write.
+    await advance(120)
+    assert hub.commands == [f"SET LEFT {t}" for t in targets]
+    daytime = curves.view("left")
+    assert daytime.phase == "daytime"
+    assert daytime.next_at == TOMORROW
+    assert daytime.attributes["next_temperature"] == 22
 
 
 async def test_sensor_swap_preserves_active_curve_and_its_deadline(
@@ -105,7 +115,7 @@ async def test_sensor_swap_preserves_active_curve_and_its_deadline(
 
 async def test_fractional_step_fires_at_first_whole_second(hass, hub, curves, freezer):
     """Each one-shot timer fires on its own, with no intervening telemetry or action."""
-    await start(curves, points=((0, 22), (1, 18.5), (2, 21), (3, 23)))
+    await start(curves, points=((0, 22), (1, 18.5), (2, 21), (3, 23), (5, 22)))
     expected = []
     for second, target in ((9, 21.5), (18, 21), (26, 20.5)):
         due = BEDTIME + timedelta(seconds=second)
@@ -187,16 +197,16 @@ async def test_explicit_skip_resume_and_stop(hub, curves, advance):
 
 
 async def test_skip_ends_at_the_exact_next_bedtime(hub, curves, advance):
-    # Just before wake, with tomorrow's bedtime only two minutes away.
+    # Just before wake, with tomorrow's bedtime only three minutes away.
     await start(
         curves,
         mode="steps",
-        points=((2, 19), (3, 20), (4, 22), (1, 23)),
+        points=((3, 19), (4, 20), (5, 22), (1, 23), (2, 22)),
     )
     assert curves.view("left").phase == "late_night"
     await curves.control("left", "skip")
-    assert curves.view("left").next_at == BEDTIME + timedelta(minutes=2)
-    await advance(120)
+    assert curves.view("left").next_at == BEDTIME + timedelta(minutes=3)
+    await advance(180)
     assert hub.commands == ["SET LEFT 19"]
     assert curves.view("left").phase == "bedtime"
 
@@ -222,7 +232,7 @@ async def test_edit_across_midnight_preserves_skip(hub, curves):
         "unit": "°C",
         "points": [
             {"time": time, "temperature": 20}
-            for time in ("23:45", "01:00", "04:30", "07:00")
+            for time in ("23:45", "01:00", "04:30", "07:00", "09:00")
         ],
     }
     await curves.save("left", profile)
@@ -237,7 +247,9 @@ async def test_edit_across_midnight_preserves_skip(hub, curves):
 
 
 async def test_daytime_skip_covers_the_upcoming_night(hub, curves, advance):
-    await start(curves, mode="steps", points=((1, 19), (2, 20), (3, 22), (0, 23)))
+    await start(
+        curves, mode="steps", points=((1, 19), (2, 20), (3, 22), (-1, 23), (0, 21))
+    )
     assert curves.view("left").phase == "wake_up"
     await curves.control("left", "skip")
     await advance(120)
@@ -288,7 +300,9 @@ async def test_simultaneous_deadlines_and_independent_overrides(
     hub.push()
     await hass.async_block_till_done()
     await start(curves)
-    await start(curves, side="right", points=((0, 22), (1, 24), (2, 23), (3, 22)))
+    await start(
+        curves, side="right", points=((0, 22), (1, 24), (2, 23), (3, 22), (5, 21))
+    )
     await advance(15)
     assert sorted(hub.commands) == ["SET LEFT 21.5", "SET RIGHT 22.5"]
     await hub.call("climate", "left", "set_temperature", temperature=25)
