@@ -1806,11 +1806,11 @@
         (!canSet || draft.base !== target || draft.unit !== this.unit)
       )
         this.cancelDraft(side);
-      const submitting = this.pending.get(side)?.temperature;
+      const submitting = this.pending.get(side);
       const shown = canSet
         ? (this.drafts.get(side)?.temperature ?? target)
-        : on && ready && !this.fault
-          ? (submitting ?? target)
+        : on && ready && !this.fault && submitting?.unit === this.unit
+          ? (submitting.temperature ?? target)
           : target;
       const zone = this.$(`[data-side="${side}"]`);
       const name = this.config[side + "_name"]?.trim() || SIDE_LABELS[side];
@@ -2026,7 +2026,7 @@
       const entity_id = this.ids[key];
       const pending = this.pending;
       if (pending.has(key) || !entity_id) return;
-      pending.set(key, data);
+      pending.set(key, { ...data, unit: this.unit });
       this.error = "";
       this.render();
       try {

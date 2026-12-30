@@ -19,7 +19,7 @@ The test suite exercises commands in simulation. A separate local session on 2.6
 | --- | --- | --- |
 | `orion/<serial>/out` | Hub | JSON status report |
 | `orion/<serial>/historical/left`, `orion/<serial>/historical/right` | Hub | Per-side binary messages. The observed idle payload was `00 01 00` on both topics, QoS 0 with retain disabled. |
-| `orion/<serial>/in` | Home Assistant | One UTF-8 command, retain disabled. Manual controls use QoS 1 and curve commands use QoS 0. |
+| `orion/<serial>/in` | Home Assistant | One UTF-8 command, retain disabled. Initial manual requests use QoS 1. Scheduled changes and recovery attempts use QoS 0. |
 
 Discovery listens to `orion/+/out` unless a serial is given. Runtime subscriptions name one bed. A report must have `type = status`, a matching serial in the topic and body, and a recognized zone, temperature or sensor field. Short online announcements and retained messages do not establish availability.
 
@@ -119,4 +119,12 @@ With [Follow occupancy](../README.md#follow-occupancy) enabled, a confirmed arri
 
 In one local recording, all five individual `CLEAR LEFT` or `CLEAR RIGHT` operations left the corresponding setpoint unchanged while disabled. The whole-bed sequence has been tested in simulation. A [community hardware test](https://github.com/tdickman/orion-sleep-local-mqtt-home-assistant/blob/main/docs/live-test-report.md) found that rebooting the hub could reset both targets. The integration reads the current targets from the hub and skips automatic startup if either is missing or invalid.
 
-Requests for one bed run in sequence. Each publish has a five-second timeout followed by up to 15 seconds for confirmation. Curve and occupancy commands use QoS 0 to avoid queuing unacknowledged commands for retransmission on reconnect. All commands still require a fresh matching report. A disconnect or falling uptime invalidates outstanding requests. The integration does not replay commands, restore targets on reboot, or expose arbitrary commands, firmware, Wi-Fi, or low-level actuator operations.
+### Command recovery
+
+Requests for one bed run in sequence. Each publish has a five-second timeout followed by up to 15 seconds for a matching report. A publish failure, broker disconnect or a break of at least five seconds in the report stream can leave a request pending. A healthy stream of nonmatching reports still produces a confirmation error.
+
+The integration waits for a fresh, non-retained report from the same bed before retrying. A waiting request releases the command lock. The queue lives in memory, permits up to three attempts per request and expires requests after 60 seconds. A minute without a valid report also clears the queue. Recovery attempts use QoS 0 and never retain the command.
+
+- A matching report completes the step. For example, an accepted `SET` can be followed by `SYSTEM ON` without repeating the temperature change.
+- Newer manual requests supersede pending ones for the same controls. Recovery rechecks power, current targets, fault, water and safety readings before enabling a side. Each curve must still authorize its scheduled change.
+- A hub reboot, integration unload or Home Assistant shutdown clears pending work. Occupancy-based power needs a new transition after a disconnect. A retained report or a broker connection alone cannot activate a pending request.

@@ -118,7 +118,7 @@ async def test_independent_wake_times_protect_the_later_side(hub, curves, report
 
 
 @pytest.mark.parametrize(
-    "action", ["stop", "skip", "manual", "external", "off", "disconnect", "fault"]
+    "action", ["stop", "skip", "manual", "external", "off", "reboot", "fault"]
 )
 async def test_daytime_yields_to_interventions(hub, curves, report, action):
     await start(curves, mode="steps", points=POINTS)
@@ -131,8 +131,8 @@ async def test_daytime_yields_to_interventions(hub, curves, report, action):
         await hub.call("climate", "left", "turn_off")
     elif action == "external":
         hub.raw["tec"]["left"]["setpoint"] = 24
-    elif action == "disconnect":
-        hub.entry.runtime_data.offline()
+    elif action == "reboot":
+        hub.raw["uptime_ms"] = 5
     else:
         hub.raw["errors"]["FAN"] = 1
     await report()
@@ -142,8 +142,20 @@ async def test_daytime_yields_to_interventions(hub, curves, report, action):
     assert DAYTIME not in hub.commands
     if action == "off":
         assert hub.state("climate", "left").state == "off"
-    if action == "disconnect":
-        assert curves.view("left").next_at == TOMORROW
+
+
+async def test_daytime_waits_for_new_occupancy_after_reconnect(hub, curves, report):
+    await start(curves, mode="steps", points=POINTS)
+    await stream(report, 190)
+    hub.entry.runtime_data.offline()
+    await report(5, 0, after=25)
+    assert curves.view("left").attributes["daytime_pending"]
+    assert hub.commands[-1] == "SET LEFT 23"
+    await report(5, 0, after=3)
+    await report()
+    assert hub.commands[-1] == DAYTIME
+    await stream(report, 25, right=5)
+    assert hub.commands.count(DAYTIME) == 1
 
 
 async def test_edit_pending_point_replaces_deadline_without_writing(
@@ -187,7 +199,7 @@ async def test_newer_manual_target_cancels_daytime_while_queued(
     await stream(report, 190)
     bed = hub.entry.runtime_data
     # Simulate a busy command channel during the departure report.
-    async with bed._lock:
+    async with bed.commands.lock:
         hub.raw["sensors"] = {"sensor1": sensor(100, 5), "sensor2": sensor(100, 5)}
         hub.push()
         await asyncio.sleep(0)

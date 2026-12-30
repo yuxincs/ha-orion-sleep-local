@@ -2,7 +2,7 @@
 
 import logging
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -13,7 +13,7 @@ from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.event import async_track_point_in_utc_time
 from homeassistant.util import dt as dt_util
 
-from .const import COMMAND_TIMEOUT, DOMAIN, PUBLISH_TIMEOUT, SIDES
+from .const import COMMAND_TIMEOUT, DOMAIN, PUBLISH_TIMEOUT, RECONNECT_WINDOW, SIDES
 from .curve import Curve, Snapshot
 from .protocol import Status
 
@@ -23,7 +23,7 @@ if TYPE_CHECKING:
 _LOGGER = logging.getLogger(__name__)
 _OPTIONS = "temperature_curves"
 _DAY = timedelta(days=1)
-_MAX_LAG = timedelta(minutes=1)
+_MAX_LAG = timedelta(seconds=RECONNECT_WINDOW)
 
 
 @dataclass(frozen=True, slots=True)
@@ -145,7 +145,25 @@ class CurveManager:
             )
 
     def view(self, side: str) -> CurveView:
-        return self._views[side]
+        view = self._views[side]
+        if self.bed.recovering and view.enabled and not self._plans[side].paused:
+            return replace(
+                view, attributes={**view.attributes, "status": "reconnecting"}
+            )
+        return view
+
+    @callback
+    def reconnected(self) -> None:
+        """Re-arm only a deadline that actually fell during this short gap."""
+        if self._closed:
+            return
+        for side, plan in self._plans.items():
+            due = self._views[side].next_at
+            if due and due <= dt_util.utcnow():
+                # The original timer may still be queued. Retire it, along
+                # with any earlier gradual step waiting for confirmation.
+                plan.invalidate()
+                self._schedule(side, plan.generation, due)
 
     def reserves_power(self, commands: int = 1) -> bool:
         """Leave time for each occupancy command to finish before bedtime."""
@@ -268,11 +286,11 @@ class CurveManager:
             state = "skipped"
             when = plan.skip_until
             target = plan.curve.at(dt_util.as_local(when)).target
-        elif _starting(status or self.bed.data, side):
+        elif _starting(status or self.bed.last_status, side):
             # Wait for SYSTEM_ON before scheduling adjustments. Losing contact
             # during startup interrupts this night, even before the first step.
             state = "starting"
-        elif not _running(status or self.bed.data, side):
+        elif not _running(status or self.bed.last_status, side):
             # Enabling or resuming mid-night never starts a side immediately.
             state = "scheduled"
             when = plan.curve.phase_time(snapshot.night + _DAY, "bedtime", now.tzinfo)
@@ -322,9 +340,13 @@ class CurveManager:
         plan = self._plans[side]
 
         async def fire(_when: datetime) -> None:
+            self.bed.check_connection()
             if self._closed or generation != plan.generation:
                 return
             plan.cancel = None
+            if self.bed.recovering:
+                # Keep the original due time for the first live report.
+                return
             if plan.daytime:
                 self._finish_daytime(side)
                 return
@@ -334,7 +356,7 @@ class CurveManager:
             # No catch-up after sleep or a large wall-clock jump.
             utc = now.astimezone(UTC)
             if not timedelta() <= utc - due < _MAX_LAG or (
-                current.phase == "wake_up" and due != current.phase_at
+                current.phase == "wake_up" and due > current.phase_at
             ):
                 self._changed(side)
                 return
@@ -363,7 +385,10 @@ class CurveManager:
             except HomeAssistantError as err:
                 _LOGGER.warning("Could not apply %s temperature curve: %s", side, err)
 
-        plan.cancel = async_track_point_in_utc_time(self.bed.hass, fire, due)
+        if due <= dt_util.utcnow():
+            self.bed.hass.async_create_task(fire(due), f"Orion {side} curve recovery")
+        else:
+            plan.cancel = async_track_point_in_utc_time(self.bed.hass, fire, due)
 
     @callback
     def observe_occupancy(self) -> None:
@@ -433,16 +458,24 @@ class CurveManager:
                 and timedelta() <= utc - due < _MAX_LAG
                 and all(
                     self._plans[key].generation == generations[key]
-                    and utc < snapshot.next_at
+                    and utc < snapshot.next_phase_at
                     for key, snapshot in starts.items()
                 )
             )
 
+        def targets() -> dict[str, float]:
+            # Recompute the current gradual step if startup was interrupted.
+            now = dt_util.now()
+            values = {}
+            for key in starts:
+                curve = self._plans[key].curve
+                assert curve
+                values[key] = curve.at(now).target
+            return values
+
         self._starting_bedtime = True
         try:
-            await self.bed.start_curve_sides(
-                {key: snapshot.target for key, snapshot in starts.items()}, valid
-            )
+            await self.bed.start_curve_sides(targets, valid)
         except HomeAssistantError:
             for key, generation in generations.items():
                 plan = self._plans[key]
@@ -604,9 +637,7 @@ class CurveManager:
         try:
             await self.bed.set_curve_target(side, snapshot.target, valid)
         except HomeAssistantError:
-            if plan.enabled and (
-                plan.generation == generation or plan.expected is not None
-            ):
+            if plan.enabled and plan.generation == generation:
                 plan.paused = True
                 self._changed(side)
             raise

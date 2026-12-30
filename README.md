@@ -136,12 +136,14 @@ Turn on **Follow left curve** or **Follow right curve** to schedule that side. W
 
 **After an update** — Restart Home Assistant and refresh the dashboard. Saved curves carry over with enabled ones paused. Check each bedtime and tap **Resume** on the sides you want to start automatically. [Read the upgrade guide](docs/temperature-curve.md#after-an-update).
 
-The integration never starts the bed on setup, reconnect, or reboot. Commands wait for live confirmation. If a command times out, check the current state before retrying. The temperature target can be accepted well before the pad reaches it.
+**Brief disconnects** — If the hub stops reporting during a command, Home Assistant keeps the request in memory for up to 60 seconds. When reports return, it checks whether the change already took effect. It retries only missing steps, with up to three attempts in total. A newer request for the same control replaces a waiting one. A scheduled bedtime can still start the bed during this recovery window.
+
+Requests expire on a longer outage, hub reboot, Home Assistant restart or integration reload. If a command fails, check the current state before trying again. The temperature target can be accepted well before the pad reaches it.
 
 ## Troubleshooting and privacy
 
 - **No reports** — Check that the hub connected to the broker on 1883, Home Assistant is on the app listener, and the firewall allows each connection. Check for a public DNS alias or IPv6 answer that could bypass the local override. A retained report cannot complete setup.
-- **Unavailable entities** — A broker disconnect or 20 seconds without a valid report marks live readings and controls unavailable. Saved curves remain editable. A gap before bedtime can recover in time for the scheduled start. If a curve shows **Paused**, check the bed and tap **Resume** after it reconnects. A frozen sleep sensor makes that side’s occupancy and vitals unavailable and cancels automatic shutoff.
+- **Unavailable entities** — A broker disconnect or 20 seconds without a valid report marks live readings and controls unavailable. Saved curves remain editable. **Reconnecting…** means an enabled curve is waiting for a fresh report. If a curve shows **Paused**, check the bed and tap **Resume** after it reconnects. A frozen sleep sensor makes that side’s occupancy and vitals unavailable and cancels automatic shutoff.
 - **Signal overlap** — One sleeper can trigger both sensors. When the [occupancy filter](docs/protocol.md#sleep-readings) suspects an echo, Home Assistant shows the second side as `unknown` with `possible_echo: true` and hides its rates. The first sensor to respond can be on the other half of the bed. Check orientation when one pillow shows occupied and the other is empty. Automations should check explicitly for `on` or `off`. Sleep readings are unsuitable for medical decisions.
 - **Privacy** — Home Assistant may record the history of enabled sensors. Disable unwanted entities or [exclude them from Recorder](https://www.home-assistant.io/integrations/recorder/#configure-filter). Integration diagnostics omit credentials, network addresses, serials, occupancy, and vital signs. Avoid sharing raw MQTT output.
 - **Wi-Fi signal** — Enable this diagnostic entity under the device’s entity settings if needed. Firmware appears on the device page.

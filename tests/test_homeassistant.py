@@ -466,7 +466,31 @@ async def test_confirmation_needs_a_fresh_frame(hass, hub):
     assert hub.state("light", "hub_light").attributes["brightness"] == 51
 
 
-@pytest.mark.parametrize("reason", ["disconnect", "restart", "unload"])
+async def test_broker_reconnect_waits_for_fresh_status_then_finishes_queue(hass, hub):
+    hub.push()
+    await hass.async_block_till_done()
+    bed = hub.entry.runtime_data
+    hub.auto_respond = False
+    first = asyncio.create_task(bed.set_targets({"left": 21}))
+    await asyncio.wait_for(hub.command_received.wait(), 2)
+    second = asyncio.create_task(bed.set_quiet(True))
+    await asyncio.sleep(0)
+    async_dispatcher_send(hass, mqtt.MQTT_CONNECTION_STATE, False)
+    await asyncio.sleep(0)
+    assert hub.state("climate", "left").state == STATE_UNAVAILABLE
+    async_dispatcher_send(hass, mqtt.MQTT_CONNECTION_STATE, True)
+    hub.push(retain=True)
+    await asyncio.sleep(0)
+    assert not first.done() and not second.done()
+    assert hub.commands == ["SET LEFT 21"]
+    hub.auto_respond = True
+    hub.push()
+    await asyncio.wait_for(asyncio.gather(first, second), 2)
+    assert sorted(hub.commands[1:]) == ["FAN QUIET ON", "SET LEFT 21"]
+    assert hub.state("climate", "left").attributes["temperature"] == 21
+
+
+@pytest.mark.parametrize("reason", ["restart", "unload"])
 async def test_interrupt_pending_and_queued_commands(hass, hub, reason):
     hub.auto_respond = False
     hub.push()
@@ -476,9 +500,7 @@ async def test_interrupt_pending_and_queued_commands(hass, hub, reason):
     await asyncio.wait_for(hub.command_received.wait(), 2)
     second = asyncio.create_task(bed.set_quiet(True))
     await asyncio.sleep(0)
-    if reason == "disconnect":
-        async_dispatcher_send(hass, mqtt.MQTT_CONNECTION_STATE, False)
-    elif reason == "restart":
+    if reason == "restart":
         hub.raw["uptime_ms"] = 100
         hub.push()
     else:
@@ -491,15 +513,6 @@ async def test_interrupt_pending_and_queued_commands(hass, hub, reason):
         for e in results
     )
     assert hub.commands == ["SET LEFT 21"]
-    if reason == "disconnect":
-        assert hub.state("climate", "left").state == STATE_UNAVAILABLE
-        async_dispatcher_send(hass, mqtt.MQTT_CONNECTION_STATE, True)
-        assert hub.state("climate", "left").state == STATE_UNAVAILABLE
-        hub.auto_respond = True
-        hub.push()
-        await hass.async_block_till_done()
-        await hub.call("switch", "quiet_mode", "turn_on")
-        assert hub.commands[-1] == "FAN QUIET ON"
 
 
 async def test_fahrenheit_service(hass, hub):

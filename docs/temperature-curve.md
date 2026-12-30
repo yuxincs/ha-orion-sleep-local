@@ -37,7 +37,7 @@ In the example above, **Wake-up** sets 74 °F at 7 AM. The target changes to 72 
 
 Each side waits for its own **Wake-up**. Both sensors must give fresh, clear readings for an early change. **Follow occupancy** can stay off. If enabled, it still handles power separately and the daytime target goes to the bed before the delayed shutoff. The point never turns a side back on.
 
-A manual temperature or power change after **Wake-up** cancels that side’s pending Daytime change. A hub disconnect also cancels it and leaves the next bedtime scheduled. Editing a pending point replaces the deadline if the new time is still ahead. Adding a point after **Wake-up** starts it the following night.
+A manual temperature or power change after **Wake-up** cancels that side’s pending Daytime change. After a brief disconnect, the integration waits for fresh occupancy readings or the deadline. Editing a pending point replaces the deadline if the new time is still ahead. Adding a point after **Wake-up** starts it the following night.
 
 In the [offline simulation](../examples/card.html#daytime), choose **After wake-up** to start at Sam's 7:30 AM wake-up. Tap **Leave bed** to apply 72 °F immediately, or **Next change** to wait until 9 AM. Reload to try the other path.
 
@@ -50,7 +50,8 @@ In the [offline simulation](../examples/card.html#daytime), choose **After wake-
 | Turn off a side during the night | Skip the remaining changes for that side. Automatic power returns at the next bedtime. Turning it back on manually does not cancel the skip. |
 | **Resume** | Clear a hold, skip or pause. An off side waits for the next bedtime. A running side gets the current target immediately during an active night. |
 | Turn off **Follow curve** | Keep the saved plan and the current bed settings. Cancel future changes until enabled again. |
-| Connection loss | A future bedtime stays scheduled. If the bed misses bedtime, it stays off. Losing contact during startup or an active night pauses the curve. |
+| Brief connection loss | **Reconnecting…** appears while the integration waits for a fresh report. A scheduled start can still run if the bed returns within 60 seconds of its last report. Gradual curves go directly to the current step. |
+| No reports for 60 seconds | Pending commands expire. Active nights pause. A future bedtime that has yet to arrive stays scheduled. |
 | Home Assistant restart, integration reload, hub reboot, fault or water warning | Pause an enabled curve. After the problem clears, check the current state and tap **Resume**. |
 
 ## How timing works
@@ -59,7 +60,9 @@ The profile lives in Home Assistant. The [local protocol](protocol.md#implemente
 
 The integration schedules [one timer](https://contributors.home-assistant.io/core/integrations/events/#time) for each side's next change. It never polls. Editing the curve replaces the pending timer. Enabling a saved curve during an active night applies the current target if the side is already on. An off side waits for the next bedtime, even if you enable it a minute after bedtime. Turning on an already enabled Follow switch respects holds and skips.
 
-Within a curve, only the bedtime timer can start an off side. A start requires recent reports with clear fault, safety and water checks. If both sides are due together, the integration sets both targets in one command. It waits for confirmation before turning on a stopped hub. If shared power might also start an unscheduled side, the integration blocks the start. Check the settings and use **Bed settings → Turn off both sides** to clear both sides before retrying. Reconnecting never replays a missed start.
+Within a curve, only the bedtime timer can start an off side. A start requires recent reports with clear fault, safety and water checks. If both sides are due together, the integration sets both targets in one command. It waits for confirmation before turning on a stopped hub. If shared power might also start an unscheduled side, the integration blocks the start. Check the settings and use **Bed settings → Turn off both sides** to clear both sides before retrying.
+
+If the connection drops during a change, the integration checks the first fresh report and retries only missing steps. For example, if the bedtime target was accepted but shared power is still off, it rechecks the schedule and safety readings before starting the hub. Turning off **Follow curve**, skipping the night or manually switching off that side cancels a delayed start.
 
 The [Follow occupancy switch](../README.md#follow-occupancy) applies to the whole bed. Bedtime starts each scheduled side regardless of occupancy. While a curve is running, including during a hold, occupancy changes leave its targets and power alone. If the last person leaves at 6:45 AM and the last active curve wakes at 7 AM, the default 30-second countdown starts at 7 AM. If anyone returns before 7:00:30, the bed stays on.
 

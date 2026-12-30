@@ -190,7 +190,7 @@ async def test_reboot_during_gap_requires_resume(hass, hub, idle, advance):
     assert not hub.commands
 
 
-async def test_reconnect_before_delayed_timer_cannot_start(
+async def test_reconnect_before_delayed_timer_starts_once(
     hass, hub, idle, advance, freezer
 ):
     await arm(idle)
@@ -202,11 +202,11 @@ async def test_reconnect_before_delayed_timer_cannot_start(
     await hass.async_block_till_done()
     async_fire_time_changed_exact(hass)
     await hass.async_block_till_done()
-    assert idle.view("left").next_at == DUE + timedelta(days=1)
-    assert not hub.commands
+    assert idle.view("left").attributes["status"] == "starting"
+    assert hub.commands == ["SET LEFT 19", "SYSTEM ON"]
 
 
-async def test_lost_contact_during_pending_start_requires_resume(
+async def test_reconnect_during_start_confirms_power_without_repeating_it(
     hass, hub, idle, advance
 ):
     await arm(idle)
@@ -217,18 +217,24 @@ async def test_lost_contact_during_pending_start_requires_resume(
     hub.push()
     await hass.async_block_till_done()
     await advance(60)
-    assert idle.view("left").attributes["status"] == "paused"
-    assert hub.commands == ["SET LEFT 19", "SYSTEM ON"]
+    assert idle.view("left").attributes["status"] == "following"
+    assert hub.commands == ["SET LEFT 19", "SYSTEM ON", "SET LEFT 20"]
 
 
-async def test_missed_start_is_not_replayed(hass, hub, idle, advance, freezer):
+@pytest.mark.parametrize("gap", [26, 61])
+async def test_bedtime_during_silence_has_a_limited_window(
+    hass, hub, idle, advance, freezer, gap
+):
     await arm(idle)
     await advance(35)
-    freezer.tick(timedelta(seconds=26))
+    freezer.tick(timedelta(seconds=gap))
     async_fire_time_changed_exact(hass)
     await hass.async_block_till_done()
     hub.push()
     await hass.async_block_till_done()
+    if gap < 60:
+        assert hub.commands == ["SET LEFT 19", "SYSTEM ON"]
+        return
     await advance(135)
     assert not hub.commands
     assert hub.state("climate", "left").state == "off"

@@ -190,7 +190,7 @@
     "mqtt_unavailable": { "message": "Home Assistant’s MQTT connection is unavailable." },
     "offline": { "message": "The bed went offline. Wait for a fresh report before trying again." },
     "publish_failed": { "message": "Could not send the MQTT command. Check the bed’s state before retrying." },
-    "unconfirmed": { "message": "The bed did not confirm the change within 15 seconds. Check its state before retrying." },
+    "unconfirmed": { "message": "The bed kept reporting but did not confirm the change. Check its state before retrying." },
     "state_changed": { "message": "The bed changed again while the command was in progress. Check its current settings." },
     "hub_fault": { "message": "The hub reports a fault. Check the device before enabling temperature control." },
     "hub_not_ready": { "message": "The hub is not ready for temperature control. Check its system state." },

@@ -80,7 +80,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: OrionConfigEntry) -> boo
             translation_domain=DOMAIN, translation_key="invalid_entry"
         )
     bed = entry.runtime_data = OrionCoordinator(hass, entry)
-    entry.async_on_unload(bed.offline)
     await bed.broker.start(entry, bed.receive, bed.offline)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True

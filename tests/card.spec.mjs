@@ -1033,6 +1033,60 @@ test("keeps pending targets distinct from confirmations and surfaces a failed co
   expect(await published(page)).toHaveLength(1);
 });
 
+test("keeps one temperature request pending across reconnect and a unit change", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await page.evaluate(() => {
+    hass = {
+      ...hass,
+      callService: (domain, service, data) =>
+        new Promise((resolve) => {
+          calls.push({ domain, service, data });
+          window.confirmTemperature = () => {
+            update("left", "heat_cool", { temperature: 20.5 });
+            resolve();
+          };
+        }),
+    };
+    card.hass = hass;
+  });
+  const target = zone(page).locator(".target");
+  const raise = action(page, "Raise Alex temperature");
+  await raise.click();
+  await page.clock.fastForward(450);
+  await expect(target).toHaveText("69°F");
+  await page.evaluate(() => {
+    for (const key of ["left", "right", "system", "humidity"])
+      update(key, "unavailable");
+  });
+  await expect(target).toHaveText("—");
+  await expect(target).toHaveAttribute("aria-busy", "true");
+  await page.locator("#unit").selectOption("°C");
+  await page.clock.fastForward(30000);
+  await page.evaluate(() => {
+    update("system", "SYSTEM_ON");
+    update("left", "heat_cool");
+    update("right", "heat_cool");
+    update("humidity", "46.3");
+  });
+  await expect(target).toHaveText("20°C");
+  await expect(target).toHaveAttribute("aria-busy", "true");
+  await expect(target).toBeDisabled();
+  await expect(raise).toBeDisabled();
+  await page.evaluate(() => window.confirmTemperature());
+  await expect(target).toHaveText("20.5°C");
+  await expect(target).toHaveAttribute("aria-busy", "false");
+  await expect(raise).toBeEnabled();
+  expect(await published(page)).toEqual([
+    {
+      domain: "climate",
+      service: "set_temperature",
+      data: { entity_id: "climate.demo_left", temperature: 69 },
+    },
+  ]);
+});
+
 test("keeps both sides legible in phone and desktop layouts", async ({
   page,
 }) => {

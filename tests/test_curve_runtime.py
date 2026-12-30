@@ -298,15 +298,31 @@ async def test_simultaneous_deadlines_and_independent_overrides(
     assert curves.view("right").attributes["status"] == "following"
 
 
-@pytest.mark.parametrize("reason", ["fault", "water", "restart", "offline", "silence"])
+@pytest.mark.parametrize("disconnect", [True, False])
+async def test_short_gap_resumes_at_latest_gradual_step(
+    hass, hub, curves, freezer, disconnect
+):
+    await start(curves)
+    if disconnect:
+        hub.entry.runtime_data.offline()
+    freezer.tick(timedelta(seconds=36))
+    async_fire_time_changed_exact(hass)
+    await hass.async_block_till_done()
+    assert curves.view("left").attributes["status"] == "reconnecting"
+    assert not hub.commands
+    hub.push()
+    await hass.async_block_till_done()
+    assert hub.commands == ["SET LEFT 21"]
+    assert curves.view("left").next_at == BEDTIME + timedelta(seconds=45)
+
+
+@pytest.mark.parametrize("reason", ["fault", "water", "restart", "silence"])
 async def test_interruption_requires_explicit_resume(
     hass, hub, curves, freezer, advance, reason
 ):
     await start(curves)
-    if reason == "offline":
-        hub.entry.runtime_data.offline()
-    elif reason == "silence":
-        freezer.tick(timedelta(seconds=21))
+    if reason == "silence":
+        freezer.tick(timedelta(seconds=61))
         async_fire_time_changed_exact(hass)
     else:
         if reason == "restart":
@@ -327,7 +343,7 @@ async def test_interruption_requires_explicit_resume(
     assert curves.view("left").attributes["status"] == "paused"
     assert curves.view("left").next_at is None
     await curves.control("left", "resume")
-    assert hub.commands == ["SET LEFT 21" if reason == "silence" else "SET LEFT 21.5"]
+    assert hub.commands == ["SET LEFT 20" if reason == "silence" else "SET LEFT 21.5"]
 
 
 async def test_missing_confirmation_stops_future_writes(hub, curves, advance):

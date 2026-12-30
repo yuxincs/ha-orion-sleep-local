@@ -20,7 +20,11 @@ from pytest_homeassistant_custom_component.common import (
 from test_curve_runtime import BEDTIME, start
 from test_homeassistant import sensor
 
-from custom_components.orion_sleep_local.const import CONF_AUTO_OFF_DELAY, DOMAIN
+from custom_components.orion_sleep_local.const import (
+    CONF_AUTO_OFF_DELAY,
+    DOMAIN,
+    STATUS_TIMEOUT,
+)
 
 HOST = "127.0.0.1"
 
@@ -140,6 +144,66 @@ async def test_climate_round_trip(hass: HomeAssistant, loopback) -> None:
     assert hass.states.get(left).attributes["temperature"] == 21.5
 
 
+@pytest.mark.freeze_time(BEDTIME, tick=True)
+@pytest.mark.parametrize(
+    "applied", [True, False], ids=["already-applied", "needs-retry"]
+)
+async def test_manual_target_after_report_gap(
+    hass: HomeAssistant, loopback, freezer, monkeypatch, applied
+) -> None:
+    """Check the first report after a gap before retrying an unconfirmed SET."""
+    entry, hub, left = loopback
+    broker = entry.runtime_data.broker
+    publish = broker.publish
+    published = asyncio.Event()
+    attempts = []
+
+    async def track_publish(command, *, qos):
+        attempts.append(command)
+        await publish(command, qos=qos)
+        published.set()
+
+    monkeypatch.setattr(broker, "publish", track_publish)
+    async with asyncio.TaskGroup() as group:
+        async with asyncio.timeout(5):
+            await _report_until_ready(hass, hub, left, running=True)
+            request = group.create_task(
+                hass.services.async_call(
+                    "climate",
+                    "set_temperature",
+                    {"entity_id": left, "temperature": 21.5},
+                    blocking=True,
+                )
+            )
+            first = await anext(hub.messages)
+            assert first.payload == b"SET LEFT 21.5" and not first.retain
+            # Advance past the report deadline only after the broker's PUBACK.
+            await published.wait()
+
+        freezer.move_to(freezer() + timedelta(seconds=STATUS_TIMEOUT + 1))
+        async_fire_time_changed_exact(hass)
+        await asyncio.sleep(0)
+        assert hass.states.get(left).state == "unavailable"
+        assert attempts == ["SET LEFT 21.5"]
+        assert not request.done()
+
+        async with asyncio.timeout(5):
+            await hub.publish(
+                "orion/SIM123/out", _status(21.5 if applied else 22), qos=1
+            )
+            if not applied:
+                retry = await anext(hub.messages)
+                assert retry.payload == first.payload and not retry.retain
+                assert not request.done()
+                await hub.publish("orion/SIM123/out", _status(21.5), qos=1)
+            await request
+
+    await hass.async_block_till_done()
+    assert attempts == ["SET LEFT 21.5"] * (1 if applied else 2)
+    assert not len(hub.messages)
+    assert hass.states.get(left).attributes["temperature"] == 21.5
+
+
 async def test_bedtime_round_trip(hass: HomeAssistant, loopback) -> None:
     """Both steps of a scheduled start use unretained QoS 0 on the wire."""
     entry, hub, left = loopback
@@ -148,7 +212,9 @@ async def test_bedtime_round_trip(hass: HomeAssistant, loopback) -> None:
         await _report_until_ready(hass, hub, left, running=False)
         assert hass.states.get(left).state == "off"
         async with asyncio.TaskGroup() as group:
-            group.create_task(bed.start_curve_sides({"left": 19.5}, lambda: True))
+            group.create_task(
+                bed.start_curve_sides(lambda: {"left": 19.5}, lambda: True)
+            )
             for payload, running in ((b"SET LEFT 19.5", False), (b"SYSTEM ON", True)):
                 command = await anext(hub.messages)
                 assert command.payload == payload
