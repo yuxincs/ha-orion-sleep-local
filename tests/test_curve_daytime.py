@@ -51,6 +51,69 @@ async def test_last_departure_applies_daytime_once_without_follow_occupancy(
     assert hub.state("climate", "left").state == "heat_cool"
 
 
+@pytest.mark.parametrize("trigger", ["empty", "deadline"])
+async def test_pending_daytime_survives_reload_once(hass, hub, curves, report, trigger):
+    await start(curves, mode="steps", points=POINTS)
+    await stream(report, 190)
+    deadline = BEDTIME + timedelta(minutes=4)
+    assert (
+        hub.entry.options["temperature_curves"]["left"]["daytime_until"]
+        == deadline.isoformat()
+    )
+    assert await hass.config_entries.async_reload(hub.entry.entry_id)
+    restored = hub.entry.runtime_data.curves
+    assert restored.view("left").next_at is None
+    # Neither a retained packet nor a single new sample confirms an empty bed.
+    hub.push(retain=True)
+    await hass.async_block_till_done()
+    assert restored.view("left").next_at is None
+    await report(5, 5 if trigger == "empty" else 0)
+    assert restored.view("left").next_at == deadline
+    assert restored.view("left").attributes["daytime_pending"]
+    assert hub.commands[-1] == "SET LEFT 23"
+    if trigger == "empty":
+        await report()
+    else:
+        await stream(report, 49)
+    assert hub.commands[3:] == [DAYTIME]
+    assert "daytime_until" not in hub.entry.options["temperature_curves"]["left"]
+    assert await hass.config_entries.async_reload(hub.entry.entry_id)
+    await report()
+    await report()
+    done = hub.entry.runtime_data.curves.view("left")
+    assert done.phase == "daytime" and done.next_at == TOMORROW
+    await stream(report, 60, right=5)
+    assert hub.commands[3:] == [DAYTIME]
+
+
+@pytest.mark.parametrize(
+    "reason", ["expired", "late_report", "off", "manual", "missed_wake"]
+)
+async def test_restart_never_replays_daytime(
+    hass, hub, curves, report, freezer, reason
+):
+    await start(curves, mode="steps", points=POINTS)
+    await stream(report, 170 if reason == "missed_wake" else 190)
+    assert await hass.config_entries.async_unload(hub.entry.entry_id)
+    if reason == "expired":
+        freezer.tick(timedelta(seconds=51))
+    elif reason == "off":
+        hub.raw["tec"]["left"]["control_enabled"] = False
+    elif reason == "manual":
+        hub.raw["tec"]["left"]["setpoint"] = 24
+    elif reason == "missed_wake":
+        freezer.tick(timedelta(seconds=20))
+    assert await hass.config_entries.async_setup(hub.entry.entry_id)
+    await report(after=51 if reason == "late_report" else 1)
+    await report()
+    restored = hub.entry.runtime_data.curves.view("left")
+    assert not restored.attributes["daytime_pending"]
+    assert restored.next_at == TOMORROW
+    await stream(report, 60, right=5)
+    assert DAYTIME not in hub.commands
+    assert "daytime_until" not in hub.entry.options["temperature_curves"]["left"]
+
+
 async def test_already_empty_waits_until_wake(hub, curves, report):
     await start(curves, mode="steps", points=POINTS)
     await stream(report, 179, right=5)

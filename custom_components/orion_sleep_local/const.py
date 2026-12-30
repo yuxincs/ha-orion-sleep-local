@@ -2,6 +2,7 @@
 
 DOMAIN = "orion_sleep_local"
 CONF_SERIAL = "serial"
+CONF_CURVE_UPTIME_MS = "curve_uptime_ms"
 CONF_SWAP_SLEEP_SENSORS = "swap_sleep_sensors"
 CONF_FOLLOW_OCCUPANCY = "follow_occupancy"
 CONF_AUTO_OFF_DELAY = "auto_off_delay"

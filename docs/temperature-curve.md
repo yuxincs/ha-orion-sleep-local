@@ -52,7 +52,19 @@ In the [offline simulation](../examples/card.html#daytime), choose **After wake-
 | Turn off **Follow curve** | Keep the saved plan and the current bed settings. Cancel future changes until enabled again. |
 | Brief connection loss | **Reconnecting…** appears while the integration waits for a fresh report. A scheduled start can still run if the bed returns within 60 seconds of its last report. Gradual curves go directly to the current step. |
 | No reports for 60 seconds | Pending commands expire. Active nights pause. A future bedtime that has yet to arrive stays scheduled. |
-| Home Assistant restart, integration reload, hub reboot, fault or water warning | Pause an enabled curve. After the problem clears, check the current state and tap **Resume**. |
+| Home Assistant restart or integration reload | [Continue at the next change](#after-a-restart) after a fresh, healthy report. Holds and skips keep their original end times. |
+| Detected hub reboot, fault, safety alert or water warning | Pause the schedule. After the problem clears, check the current state and tap **Resume**. |
+
+## After a restart
+
+While **Reconnecting…** is visible, the schedule waits for a new report from the bed. Once the hub reports healthy, Home Assistant sets the next timer. **Hold** still ends at the next named phase. **Skip tonight** and a manual shutoff still protect the rest of the skipped night. Expired overrides clear automatically.
+
+- **Side on** — The current setting stays in place until the next change, including the next step of a gradual curve. Home Assistant skips any steps missed while it was down.
+- **Side off** — The schedule waits for the next bedtime. If bedtime was 10:30 PM and the first live report arrives at 10:31 PM, the schedule leaves that side off for the night.
+- **Daytime pending** — If Wake-up already ran, the side is still running at its wake-up target and the deadline is ahead, Daytime can still run once. An early change needs fresh readings from both pads. Home Assistant skips a missed Wake-up or Daytime deadline.
+- **Schedule paused** — A restart preserves the pause. Check the bed and tap **Schedule → Resume** when ready.
+
+Home Assistant stores each side’s schedule and overrides with the integration settings. You can leave the dashboard closed. Pending MQTT commands expire on restart.
 
 ## How timing works
 
@@ -74,7 +86,11 @@ Times use Home Assistant's configured time zone. A repeated local time runs on i
 
 Older four-point curves gain a Daytime point with the same temperature as Wake-up. Its deadline is two hours later, or one minute before the next bedtime if that comes first. If Wake-up was already one minute before bedtime, it moves one minute earlier along with any directly adjacent points. Bedtime stays fixed. Existing five-point curves keep their settings.
 
-Restart Home Assistant and refresh the dashboard. Your saved points, curve shape and Follow switch settings carry over. After a restart, open **Schedule** to review each side’s time and target. Enabled curves wait until you tap **Resume**. Turn off **Follow curve** to keep the saved plan disabled. If you previously set up separate routines for power or temperature changes, disable any that would conflict. The integration leaves existing Home Assistant routines untouched.
+Restart Home Assistant and refresh the dashboard. Your points, curve shape and Follow switches carry over.
+
+**Coming from v0.8.2 or earlier?** Those versions saved the Follow switch without recording holds, skips or safety pauses. To prevent an unexpected start, enabled schedules stay paused for this upgrade. Open **Schedule** on each side, check the bedtime and temperature, then tap **Resume** once. On a running side during the night, Resume applies the current target immediately. Future [routine restarts](#after-a-restart) need no action.
+
+Turn off **Follow curve** to leave a schedule disabled. If you set up separate routines for power or temperature changes, disable any that would conflict. The integration leaves existing Home Assistant routines untouched.
 
 ## Entity and action reference
 

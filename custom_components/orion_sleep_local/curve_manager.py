@@ -3,17 +3,24 @@
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import EVENT_CORE_CONFIG_UPDATE, EVENT_HOMEASSISTANT_STOP
+from homeassistant.const import EVENT_CORE_CONFIG_UPDATE
 from homeassistant.core import Event, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.event import async_track_point_in_utc_time
 from homeassistant.util import dt as dt_util
 
-from .const import COMMAND_TIMEOUT, DOMAIN, PUBLISH_TIMEOUT, RECONNECT_WINDOW, SIDES
+from .const import (
+    COMMAND_TIMEOUT,
+    CONF_CURVE_UPTIME_MS,
+    DOMAIN,
+    PUBLISH_TIMEOUT,
+    RECONNECT_WINDOW,
+    SIDES,
+)
 from .curve import Curve, Snapshot
 from .protocol import Status
 
@@ -38,7 +45,7 @@ class CurveView:
 
 @dataclass(slots=True)
 class _Plan:
-    """Only the profile, revision and switch are persisted."""
+    """A saved schedule and overrides, plus the current listener and command."""
 
     curve: Curve | None = None
     revision: int = 0
@@ -47,10 +54,32 @@ class _Plan:
     hold_until: datetime | None = None
     skip_until: datetime | None = None
     daytime: Snapshot | None = None
-    daytime_applied: bool = False
+    daytime_applied: date | None = None
+    awaiting_report: bool = False
     expected: float | None = None
     generation: int = 0
     cancel: Callable[[], None] | None = None
+
+    def as_options(self) -> dict[str, Any]:
+        """Keep deadlines absolute. Commands, listeners and telemetry stay local."""
+        assert self.curve
+        saved = {
+            "curve": self.curve.as_dict(),
+            "revision": self.revision,
+            "enabled": self.enabled,
+            "paused": self.paused,
+        }
+        if self.enabled and not self.paused:
+            saved["time_zone"] = str(dt_util.get_default_time_zone())
+            if self.skip_until:
+                saved["skip_until"] = self.skip_until.isoformat()
+            elif self.hold_until:
+                saved["hold_until"] = self.hold_until.isoformat()
+            elif self.daytime:
+                saved["daytime_until"] = self.daytime.phase_at.isoformat()
+            elif self.daytime_applied:
+                saved["daytime_applied"] = self.daytime_applied.isoformat()
+        return saved
 
     @property
     def skipping(self) -> bool:
@@ -65,6 +94,16 @@ class _Plan:
             self.cancel = None
 
 
+def _deadline(item: dict[str, Any], key: str) -> datetime | None:
+    """An absent deadline is normal. An ambiguous one cannot authorize a start."""
+    if key not in item:
+        return None
+    value = datetime.fromisoformat(item[key])
+    if value.tzinfo is None:
+        raise ValueError("Missing time zone")
+    return value.astimezone(UTC) if value > dt_util.utcnow() else None
+
+
 def _invalid(key: str) -> ServiceValidationError:
     return ServiceValidationError(translation_domain=DOMAIN, translation_key=key)
 
@@ -77,15 +116,27 @@ def _starting(status: Status | None, side: str) -> bool:
     return bool(status and status.system == "PENDING_ON" and status.zones[side].enabled)
 
 
-def _unsafe(status: Status, side: str) -> bool:
+def _warning(status: Status) -> bool:
+    return bool(status.fault or status.safety_ok is False or status.check_water)
+
+
+def _incomplete(status: Status, side: str) -> bool:
     zone = status.zones[side]
-    return bool(
-        status.fault
-        or status.safety_ok is False
-        or status.check_water
-        or status.system not in ("SYSTEM_ON", "SYSTEM_OFF", "PENDING_ON")
+    return (
+        status.fault is None
+        or status.safety_ok is None
+        or status.check_water is None
+        or status.system is None
         or zone.enabled is None
         or (zone.enabled and zone.target is None)
+    )
+
+
+def _unsafe(status: Status, side: str) -> bool:
+    return (
+        _warning(status)
+        or _incomplete(status, side)
+        or status.system not in ("SYSTEM_ON", "SYSTEM_OFF", "PENDING_ON")
     )
 
 
@@ -108,15 +159,11 @@ class CurveManager:
                 except ValueError, TypeError, KeyError, OverflowError:
                     _LOGGER.warning("Ignoring invalid saved %s curve", side)
             self._refresh(side)
-        # Normalize older profiles once, preserving the startup pause.
+        # Normalize old profiles and expired overrides together.
         self._persist()
         entry.async_on_unload(
             bed.hass.bus.async_listen(EVENT_CORE_CONFIG_UPDATE, self._config_updated)
         )
-        entry.async_on_unload(
-            bed.hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, self.close)
-        )
-        entry.async_on_unload(self.close)
 
     @staticmethod
     def _restore(item: dict[str, Any]) -> _Plan:
@@ -125,24 +172,57 @@ class CurveManager:
         if type(revision) is not int or revision < 1:
             raise ValueError
         enabled = item.get("enabled") is True
-        # Never infer permission to resume from the first status after startup.
-        return _Plan(curve=curve, revision=revision, enabled=enabled, paused=enabled)
+        # Older versions saved "enabled" even when paused or skipping. Require
+        # one explicit Resume before trusting an enabled legacy profile.
+        plan = _Plan(curve=curve, revision=revision, enabled=enabled, paused=enabled)
+        if (
+            not enabled
+            or item.get("paused") is not False
+            or item.get("time_zone") != str(dt_util.get_default_time_zone())
+        ):
+            return plan
+        try:
+            overrides = {"hold_until", "skip_until", "daytime_until", "daytime_applied"}
+            if len(overrides.intersection(item)) > 1:
+                raise ValueError("Conflicting overrides")
+            plan.hold_until = _deadline(item, "hold_until")
+            plan.skip_until = _deadline(item, "skip_until")
+            if latest := _deadline(item, "daytime_until"):
+                now = dt_util.now()
+                daytime = curve.daytime(curve.at(now), now.tzinfo)
+                if daytime and daytime.phase_at == latest:
+                    plan.daytime = daytime
+            if "daytime_applied" in item:
+                plan.daytime_applied = date.fromisoformat(item["daytime_applied"])
+        except ValueError, TypeError, OverflowError:
+            # Keep a valid profile editable even if its override is corrupt.
+            _LOGGER.warning("Pausing a curve with invalid saved override data")
+            return plan
+        plan.paused = False
+        plan.awaiting_report = True
+        return plan
 
     def _persist(self) -> None:
         """Write changed profiles together, leaving unrelated options intact."""
+        if self._closed:
+            return
         saved = self.entry.options.get(_OPTIONS, {})
         profiles = dict(saved) if isinstance(saved, dict) else {}
         for side, plan in self._plans.items():
             if plan.curve is not None:
-                profiles[side] = {
-                    "curve": plan.curve.as_dict(),
-                    "revision": plan.revision,
-                    "enabled": plan.enabled,
-                }
+                profiles[side] = plan.as_options()
         if profiles and profiles != saved:
-            self.bed.hass.config_entries.async_update_entry(
-                self.entry, options={**self.entry.options, _OPTIONS: profiles}
-            )
+            self._save_options({**self.entry.options, _OPTIONS: profiles})
+
+    def _save_options(self, options: dict[str, Any]) -> None:
+        """Remember uptime on setting changes and clean shutdown only."""
+        if any(p.enabled and not p.paused for p in self._plans.values()):
+            if self.bed.last_uptime is not None:
+                options[CONF_CURVE_UPTIME_MS] = self.bed.last_uptime
+        else:
+            options.pop(CONF_CURVE_UPTIME_MS, None)
+        if options != self.entry.options:
+            self.bed.hass.config_entries.async_update_entry(self.entry, options=options)
 
     def view(self, side: str) -> CurveView:
         view = self._views[side]
@@ -180,10 +260,12 @@ class CurveManager:
         )
 
     @callback
-    def close(self, _event: Event | None = None) -> None:
+    def close(self) -> None:
+        """Retire listeners and in-flight work without pausing the saved schedules."""
         self._closed = True
         for plan in self._plans.values():
             plan.invalidate()
+        self._save_options(dict(self.entry.options))
 
     @callback
     def _config_updated(self, event: Event) -> None:
@@ -195,6 +277,8 @@ class CurveManager:
     @callback
     def interrupt(self, *, preserve_bedtimes: bool = False) -> None:
         """Pause active nights. A telemetry gap need not cancel a future bedtime."""
+        if self._closed:
+            return
         for side, plan in self._plans.items():
             if not plan.enabled:
                 continue
@@ -213,6 +297,7 @@ class CurveManager:
                 continue
             plan.paused = True
             self._refresh(side)
+        self._persist()
 
     async def save(
         self,
@@ -254,11 +339,11 @@ class CurveManager:
             plan.daytime = updated if updated and updated.phase_at > utc else None
         plan.curve = curve
         plan.revision += 1
-        self._persist()
         self._changed(side)
 
     def _changed(self, side: str) -> None:
         self._refresh(side)
+        self._persist()
         self.bed.occupancy_power.update_timer()
         self.bed.async_update_listeners()
 
@@ -282,6 +367,9 @@ class CurveManager:
             state = "off"
         elif plan.paused or self._closed:
             state = "paused"
+        elif plan.awaiting_report:
+            # Do not arm even a future bedtime until the bed has checked in.
+            state = "reconnecting"
         elif plan.skip_until:
             state = "skipped"
             when = plan.skip_until
@@ -302,11 +390,14 @@ class CurveManager:
         else:
             state = "following" if active else "waiting"
             when, target = snapshot.next_at, snapshot.next_target
-        if state != "waiting":
+        if state not in {"waiting", "reconnecting"} or not snapshot:
             plan.daytime = None
-            plan.daytime_applied = False
-        elif plan.daytime:
-            when, target = plan.daytime.phase_at, plan.daytime.target
+            plan.daytime_applied = None
+        else:
+            if plan.daytime_applied != snapshot.night or snapshot.phase != "wake_up":
+                plan.daytime_applied = None
+            if state == "waiting" and plan.daytime:
+                when, target = plan.daytime.phase_at, plan.daytime.target
         if when and when.microsecond:
             # Keep the timer and whole-second timestamp sensor aligned without
             # applying a gradual step before the new level takes effect.
@@ -317,7 +408,7 @@ class CurveManager:
         phase = snapshot.phase if snapshot and show_phase else "none"
         self._views[side] = CurveView(
             enabled=plan.enabled,
-            phase="daytime" if plan.daytime_applied else phase,
+            phase="daytime" if plan.daytime_applied and show_phase else phase,
             next_at=when,
             attributes={
                 "curve": plan.curve.as_dict() if plan.curve else None,
@@ -325,7 +416,7 @@ class CurveManager:
                 "starts_at_bedtime": True,
                 "status": state,
                 "active": active and show_phase,
-                "daytime_pending": plan.daytime is not None,
+                "daytime_pending": state == "waiting" and plan.daytime is not None,
                 "planned_temperature": (
                     snapshot.target if snapshot and active and show_phase else None
                 ),
@@ -396,7 +487,11 @@ class CurveManager:
         if self._closed:
             return
         for side, plan in self._plans.items():
-            if plan.daytime and self.bed.presence == "empty":
+            if (
+                plan.daytime
+                and not plan.awaiting_report
+                and self.bed.presence == "empty"
+            ):
                 self._finish_daytime(side)
 
     def _finish_daytime(self, side: str) -> None:
@@ -421,7 +516,7 @@ class CurveManager:
                 _LOGGER.warning("Could not apply %s daytime temperature: %s", side, err)
                 return
             if generation == plan.generation:
-                plan.daytime_applied = True
+                plan.daytime_applied = daytime.night
                 self._changed(side)
 
         self.bed.hass.async_create_task(apply(), f"Orion {side} daytime temperature")
@@ -510,9 +605,8 @@ class CurveManager:
             raise _invalid("offline")
         if operation == "stop":
             if plan.enabled:
-                plan.enabled = plan.paused = False
+                plan.enabled = plan.paused = plan.awaiting_report = False
                 plan.hold_until = plan.skip_until = None
-                self._persist()
                 self._changed(side)
             return
         if not plan.curve:
@@ -549,10 +643,8 @@ class CurveManager:
         if operation not in ("start", "resume"):
             raise ValueError(f"Unknown curve operation: {operation}")
         plan.enabled = True
-        plan.paused = False
+        plan.paused = plan.awaiting_report = False
         plan.hold_until = plan.skip_until = None
-        if operation == "start":
-            self._persist()
         self._changed(side)
         if active and _running(current, side):
             await self._apply(side, snapshot)
@@ -575,11 +667,38 @@ class CurveManager:
     @callback
     def observe(self, previous: Status | None, status: Status) -> None:
         """Inspect transitions only. Normal telemetry never moves a deadline."""
+        if self._closed:
+            return
+        changed = False
         for side, plan in self._plans.items():
             if not plan.enabled or plan.paused or not plan.curve:
                 continue
+            if (
+                plan.awaiting_report
+                and not _warning(status)
+                and (
+                    _incomplete(status, side)
+                    or (self.bed.last_uptime is not None and status.uptime_ms is None)
+                )
+            ):
+                continue
             if _unsafe(status, side):
                 plan.paused = True
+            elif plan.awaiting_report:
+                # Resume from now, never replay an overdue start or target. A
+                # changed wake-up setpoint cancels Daytime like a manual edit.
+                plan.awaiting_report = False
+                if plan.daytime:
+                    now = dt_util.now()
+                    wake = plan.curve.at(now)
+                    target = status.zones[side].target
+                    if (
+                        plan.daytime.phase_at <= now.astimezone(UTC)
+                        or wake.night != plan.daytime.night
+                        or target is None
+                        or abs(wake.target - target) > 0.005001
+                    ):
+                        plan.daytime = None
             elif previous is None:
                 # Recompute preserved bedtimes on reconnect, before any delayed
                 # timer from the previous session can act on this report.
@@ -614,6 +733,9 @@ class CurveManager:
             else:
                 continue
             self._refresh(side, status)
+            changed = True
+        if changed:
+            self._persist()
 
     async def _apply(self, side: str, snapshot: Snapshot) -> None:
         """The coordinator rechecks these conditions after acquiring the MQTT lock."""

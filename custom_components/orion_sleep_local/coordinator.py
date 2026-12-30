@@ -15,6 +15,7 @@ from .broker import Broker
 from .command_queue import CommandQueue
 from .const import (
     COMMAND_TIMEOUT,
+    CONF_CURVE_UPTIME_MS,
     CONF_SERIAL,
     CONF_SWAP_SLEEP_SENSORS,
     DOMAIN,
@@ -50,7 +51,10 @@ class OrionCoordinator(DataUpdateCoordinator[Status | None]):
         self._sleep = SleepSensors()
         self.readings = self._sleep.readings
         self._deadline = 0.0
-        self._last_uptime: int | None = None
+        uptime = entry.options.get(CONF_CURVE_UPTIME_MS)
+        self.last_uptime: int | None = (
+            uptime if type(uptime) is int and uptime >= 0 else None
+        )
         self._timer: asyncio.TimerHandle | None = None
         self.commands = CommandQueue(self)
         self._before_gap: Status | None = None
@@ -125,11 +129,11 @@ class OrionCoordinator(DataUpdateCoordinator[Status | None]):
         # Remember the clock across gaps so a reboot also disarms future starts.
         restarted = (
             status.uptime_ms is not None
-            and self._last_uptime is not None
-            and status.uptime_ms < self._last_uptime
+            and self.last_uptime is not None
+            and status.uptime_ms < self.last_uptime
         )
         if status.uptime_ms is not None:
-            self._last_uptime = status.uptime_ms
+            self.last_uptime = status.uptime_ms
         if restarted:
             self.offline(restarted=True)
         else:
@@ -162,7 +166,14 @@ class OrionCoordinator(DataUpdateCoordinator[Status | None]):
                     future.set_result(False)
 
         readings_changed = self._sync_readings()
-        if status != self.data or readings_changed:
+        # Uptime is excluded from equality. Its first appearance may complete
+        # the restart check even when the rest of the report is unchanged.
+        clock_returned = (
+            self.data is not None
+            and self.data.uptime_ms is None
+            and status.uptime_ms is not None
+        )
+        if status != self.data or readings_changed or clock_returned:
             self.curves.observe(previous, status)
             self.async_set_updated_data(status)
         else:
@@ -255,6 +266,7 @@ class OrionCoordinator(DataUpdateCoordinator[Status | None]):
         """Never allow a delayed command to outlive this integration instance."""
         if not self._closed:
             self._closed = True
+            self.curves.close()
             self.offline(restarted=True)
 
     def _live(self) -> Status:

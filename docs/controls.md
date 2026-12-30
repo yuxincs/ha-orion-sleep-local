@@ -88,7 +88,9 @@ Tap **Schedule** under either temperature to open the editor. Turn on **Follow c
 
 **Daytime** is the fifth point on every curve. After **Wake-up**, that side changes to your chosen temperature when the whole bed is empty or at the time you set, whichever comes first. It works independently of **Follow occupancy** and never turns on an off side. To keep the Wake-up temperature, choose that same temperature for Daytime. [See an example](temperature-curve.md#daytime).
 
-**After an update** — Restart Home Assistant and refresh the dashboard. Enabled curves wait for you to resume them. Open **Schedule** on each side, check the bedtime and tap **Resume** to allow automatic starts. [Read the upgrade guide](temperature-curve.md#after-an-update).
+**After a restart** — Wait for a fresh bed report. A running side continues at its next scheduled change. An off side waits for its next bedtime. **Hold** and **Skip tonight** keep their original end times. [See what happens to Daytime and paused schedules](temperature-curve.md#after-a-restart).
+
+**Upgrading from v0.8.2 or earlier** — [Review each enabled side](temperature-curve.md#after-an-update) and tap **Schedule → Resume** once.
 
 ## Reconnecting
 

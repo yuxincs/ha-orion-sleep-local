@@ -61,7 +61,7 @@ async def test_curve_discovery_offline(hass, hub):
 
 
 async def test_save_and_reload_both_sides(hass, hub):
-    """Saving works offline. Reload preserves both profiles and pauses active ones."""
+    """Reload waits for a live report, then resumes only the enabled profile."""
     left = profile()
     right = profile(mode="gradual", unit="°F", targets=(68, 69, 71, 72, 68))
     await _action(hub, "save_curve", expected_revision=0, **left)
@@ -77,15 +77,20 @@ async def test_save_and_reload_both_sides(hass, hub):
             "curve": left,
             "revision": 1,
             "enabled": True,
+            "paused": False,
+            "time_zone": str(dt_util.get_default_time_zone()),
         },
         "right": {
             "curve": right,
             "revision": 1,
             "enabled": False,
+            "paused": False,
         },
     }
 
     await hass.config_entries.async_reload(hub.entry.entry_id)
+    assert _phase(hub).attributes["status"] == "reconnecting"
+    assert hub.state("sensor", "left_curve_next").state == "unknown"
     hub.raw["tec"]["left"]["setpoint"] = 24
     hub.push()
     await hass.async_block_till_done()
@@ -94,7 +99,8 @@ async def test_save_and_reload_both_sides(hass, hub):
         for key in ("curve", "revision"):
             assert attrs[key] == saved[key]
     assert hub.state("switch", "left_follow_curve").state == "on"
-    assert _phase(hub).attributes["status"] == "paused"
+    assert _phase(hub).attributes["status"] == "following"
+    assert _phase(hub).attributes["next_temperature"] == 21
     assert hub.state("switch", "right_follow_curve").state == "off"
     assert _phase(hub, "right").attributes["status"] == "off"
     assert hub.commands == ["SET LEFT 20"]
@@ -102,8 +108,11 @@ async def test_save_and_reload_both_sides(hass, hub):
     assert hub.commands == ["SET LEFT 20", "SET LEFT 20"]
 
 
-async def test_upgrade_keeps_profiles_and_requires_explicit_resume(hass, hub):
-    """Add a Daytime hold on both sides and keep enabled curves paused."""
+@pytest.mark.parametrize("four_points", [False, True], ids=["v0.8.2", "four_points"])
+async def test_upgrade_keeps_profiles_and_requires_explicit_resume(
+    hass, hub, four_points
+):
+    """Legacy Follow settings are ambiguous until the first explicit Resume."""
     left = {"curve": profile(mode="gradual"), "revision": 8, "enabled": True}
     right = {
         "curve": profile(unit="°F", targets=(68, 69, 70, 72, 72)),
@@ -112,6 +121,8 @@ async def test_upgrade_keeps_profiles_and_requires_explicit_resume(hass, hub):
     }
 
     def legacy(saved, execution):
+        if not four_points:
+            return saved
         curve = saved["curve"]
         return {
             **saved,
@@ -134,7 +145,10 @@ async def test_upgrade_keeps_profiles_and_requires_explicit_resume(hass, hub):
     await hass.async_block_till_done()
     assert hub.entry.options == {
         "other": "preserved",
-        "temperature_curves": {"left": left, "right": right},
+        "temperature_curves": {
+            "left": {**left, "paused": True},
+            "right": {**right, "paused": False},
+        },
     }
     assert not hass.services.has_service(DOMAIN, "apply_curve")
     for side, saved in (("left", left), ("right", right)):
@@ -151,6 +165,49 @@ async def test_upgrade_keeps_profiles_and_requires_explicit_resume(hass, hub):
     assert _phase(hub).attributes["status"] == "following"
     assert _phase(hub).attributes["next_temperature"] == 21
     assert hub.commands == ["SET LEFT 20.5"]
+
+    assert await hass.config_entries.async_reload(hub.entry.entry_id)
+    hub.push()
+    await hass.async_block_till_done()
+    assert _phase(hub).attributes["status"] == "following"
+    assert _phase(hub, "right").attributes["status"] == "off"
+    assert hub.commands == ["SET LEFT 20.5"]
+
+
+@pytest.mark.parametrize(
+    "damaged",
+    [
+        {"skip_until": "2026-01-13T22:00:00"},
+        {"hold_until": 1234},
+        {"daytime_until": "bad"},
+        {"hold_until": "bad", "skip_until": "bad"},
+        {"paused": 0},
+        {"time_zone": "Invalid/Zone"},
+    ],
+)
+async def test_untrusted_restore_keeps_profile_but_requires_resume(hass, hub, damaged):
+    """Never interpret an unreadable override as permission to start."""
+    saved = {
+        "curve": profile(),
+        "revision": 7,
+        "enabled": True,
+        "paused": False,
+        "time_zone": str(dt_util.get_default_time_zone()),
+        **damaged,
+    }
+    hass.config_entries.async_update_entry(
+        hub.entry, options={"temperature_curves": {"left": saved}}
+    )
+    assert await hass.config_entries.async_reload(hub.entry.entry_id)
+    hub.push()
+    await hass.async_block_till_done()
+    assert _phase(hub).attributes["status"] == "paused"
+    assert _phase(hub).attributes["curve"] == profile()
+    assert _phase(hub).attributes["revision"] == 7
+    assert not hub.commands
+    await _action(hub, "resume_curve")
+    assert _phase(hub).attributes["status"] == "following"
+    assert hub.commands == ["SET LEFT 20"]
 
 
 async def test_follow_curve(hass, hub):

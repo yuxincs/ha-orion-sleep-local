@@ -204,6 +204,40 @@ async def test_manual_target_after_report_gap(
     assert hass.states.get(left).attributes["temperature"] == 21.5
 
 
+@pytest.mark.freeze_time(BEDTIME + timedelta(seconds=47), tick=True)
+async def test_reload_holds_until_next_phase_on_mqtt(
+    hass: HomeAssistant, loopback, freezer
+) -> None:
+    """Reconnect a dedicated broker client and send just the next scheduled SET."""
+    entry, hub, left = loopback
+    await hass.config.async_set_time_zone("UTC")
+    async with asyncio.timeout(5):
+        await _report_until_ready(hass, hub, left, running=True)
+        original = entry.runtime_data.curves
+        await start(original, mode="steps")
+        await original.control("left", "hold")
+        assert await hass.config_entries.async_reload(entry.entry_id)
+        restored = entry.runtime_data.curves
+        assert restored is not original
+        assert restored.view("left").next_at is None
+        await _report_until_ready(hass, hub, left, running=True)
+        assert restored.view("left").attributes["status"] == "hold"
+        assert restored.view("left").next_at == BEDTIME + timedelta(minutes=1)
+        assert not len(hub.messages)
+
+    freezer.move_to(BEDTIME + timedelta(seconds=61))
+    async_fire_time_changed_exact(hass)
+    async with asyncio.timeout(5):
+        command = await anext(hub.messages)
+        assert command.payload == b"SET LEFT 20"
+        assert command.qos == 0 and not command.retain
+        await hub.publish("orion/SIM123/out", _status(20), qos=1)
+        await hass.async_block_till_done()
+        assert not len(hub.messages)
+        assert hass.states.get(left).attributes["temperature"] == 20
+        assert restored.view("left").phase == "early_night"
+
+
 async def test_bedtime_round_trip(hass: HomeAssistant, loopback) -> None:
     """Both steps of a scheduled start use unretained QoS 0 on the wire."""
     entry, hub, left = loopback

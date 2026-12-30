@@ -10,5 +10,5 @@
   "iot_class": "local_push",
   "issue_tracker": "https://github.com/yuxincs/ha-orion-sleep-local/issues",
   "requirements": ["aiomqtt==2.5.1"],
-  "version": "0.8.2"
+  "version": "0.9.0"
 }

@@ -127,4 +127,10 @@ The integration waits for a fresh, non-retained report from the same bed before 
 
 - A matching report completes the step. For example, an accepted `SET` can be followed by `SYSTEM ON` without repeating the temperature change.
 - Newer manual requests supersede pending ones for the same controls. Recovery rechecks power, current targets, fault, water and safety readings before enabling a side. Each curve must still authorize its scheduled change.
-- A hub reboot, integration unload or Home Assistant shutdown clears pending work. Occupancy-based power needs a new transition after a disconnect. A retained report or a broker connection alone cannot activate a pending request.
+- A hub reboot, integration unload or Home Assistant shutdown clears the command queue. Occupancy-based power needs a new transition after a disconnect. A retained report or a broker connection alone cannot activate a pending request.
+
+### Schedule recovery
+
+[Follow curve](temperature-curve.md#after-a-restart) uses Home Assistant’s [config entry options](https://contributors.home-assistant.io/core/integrations/config-entries/#change-a-config-entry). Each side saves its enabled and paused state, time zone, applicable Hold, Skip or Daytime deadline in UTC, and the night of a completed Daytime change. An enabled schedule also saves the hub’s last known uptime when the settings change or the integration shuts down cleanly. Normal status reports and intermediate gradual steps cause no storage writes.
+
+A fresh status with complete safety readings must arrive before timers are armed. If a saved uptime is available, the integration waits for a live uptime to compare. A lower value indicates a hub reboot and pauses the schedules. Uptime alone cannot identify every reboot during an outage. Changing the time zone also requires a manual Resume.
