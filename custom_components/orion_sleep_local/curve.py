@@ -33,25 +33,28 @@ class Snapshot:
 
 @dataclass(frozen=True, slots=True)
 class _Point:
-    """Keep temperatures in integer display steps (half °C or whole °F)."""
+    """Store whole degrees in the profile's original unit."""
 
     clock: time
-    level: int
+    temperature: int
 
     @classmethod
-    def parse(cls, raw: object, unit: str) -> _Point:
+    def parse(cls, raw: object, unit: str, *, from_storage: bool) -> _Point:
         if not isinstance(raw, dict) or raw.keys() != {"time", "temperature"}:
             raise ValueError("Each point requires only time and temperature")
         clock, value = raw["time"], raw["temperature"]
         if not isinstance(clock, str) or not _TIME.fullmatch(clock):
             raise ValueError("Use 24-hour HH:MM times")
-        low, high, scale = (10, 45, 2) if unit == "°C" else (50, 113, 1)
+        low, high = (10, 45) if unit == "°C" else (50, 113)
         if type(value) not in (int, float) or not low <= value <= high:
             raise ValueError(f"Temperature must be between {low} and {high} {unit}")
-        level = value * scale
-        if not level.is_integer():
-            raise ValueError(f"Temperature must use increments of {1 / scale:g} {unit}")
-        return cls(time.fromisoformat(clock), int(level))
+        if not value.is_integer():
+            # Earlier Celsius profiles allowed half degrees. Round ties up,
+            # matching Math.round in the editor, only when loading old data.
+            if not from_storage or unit != "°C" or value % 1 != 0.5:
+                raise ValueError("Use whole degrees")
+            value += 0.5
+        return cls(time.fromisoformat(clock), int(value))
 
 
 def _instant(day: date, clock: time, zone: tzinfo) -> datetime:
@@ -113,7 +116,9 @@ class Curve:
             and not (from_storage and len(values) == len(PHASES))
         ):
             raise ValueError("A profile requires five points")
-        points = tuple(_Point.parse(value, unit) for value in values)
+        points = tuple(
+            _Point.parse(value, unit, from_storage=from_storage) for value in values
+        )
         bedtime = points[0].clock
         order = [(p.clock < bedtime, p.clock) for p in points]
         if any(a >= b for a, b in pairwise(order)):
@@ -130,14 +135,16 @@ class Curve:
             "points": [
                 {
                     "time": p.clock.isoformat(timespec="minutes"),
-                    "temperature": p.level / 2 if self.unit == "°C" else p.level,
+                    "temperature": p.temperature,
                 }
                 for p in self.points
             ],
         }
 
-    def _celsius(self, level: int) -> float:
-        return level / 2 if self.unit == "°C" else round((level - 32) * 5 / 9, 2)
+    def _celsius(self, temperature: int) -> float:
+        if self.unit == "°C":
+            return temperature
+        return round((temperature - 32) * 5 / 9, 2)
 
     def phase_time(self, night: date, phase: str, tz: tzinfo) -> datetime:
         """Get a phase's UTC instant from the local date on which bedtime falls."""
@@ -158,7 +165,7 @@ class Curve:
             wake,
             phase="daytime",
             phase_at=latest,
-            target=self._celsius(self.points[-1].level),
+            target=self._celsius(self.points[-1].temperature),
         )
 
     def at(self, now: datetime) -> Snapshot:
@@ -181,18 +188,18 @@ class Curve:
         index = bisect_right(starts, utc) - 1
         start, end = starts[index], starts[index + 1]
         upcoming = bisect_right(starts, end) - 1
-        level = self.points[index].level
-        endpoint = self.points[upcoming % len(PHASES)].level
-        next_at, next_level = end, endpoint
+        target = self.points[index].temperature
+        endpoint = self.points[upcoming % len(PHASES)].temperature
+        next_at, next_target = end, endpoint
 
-        # Wake-up holds until bedtime. Flat segments still have a named event.
-        count = abs(endpoint - level)
+        # Take one step per degree in the saved unit, then convert for the hub.
+        count = abs(endpoint - target)
         if self.mode == "gradual" and upcoming < len(PHASES) and count:
-            direction = 1 if endpoint > level else -1
+            direction = 1 if endpoint > target else -1
             duration = end - start
             completed = (utc - start) * count // duration
-            level += direction * completed
-            next_level = level + direction
+            target += direction * completed
+            next_target = target + direction
             # Round each deadline up to the first representable microsecond,
             # so a timer fired exactly on it never schedules itself again.
             next_at = (
@@ -204,10 +211,10 @@ class Curve:
         return Snapshot(
             night=night,
             phase=PHASES[index],
-            target=self._celsius(level),
+            target=self._celsius(target),
             phase_at=start,
             next_at=next_at,
-            next_target=self._celsius(next_level),
+            next_target=self._celsius(next_target),
             next_phase_at=end,
             next_phase_target=self._celsius(endpoint),
         )

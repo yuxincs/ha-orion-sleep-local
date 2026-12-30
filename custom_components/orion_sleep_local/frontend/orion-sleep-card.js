@@ -581,18 +581,25 @@
     String(Math.floor(t / 60)).padStart(2, "0") +
     ":" +
     String(t % 60).padStart(2, "0");
-  const limitsFor = (unit) => (unit === "°F" ? [50, 113, 1] : [10, 45, 0.5]);
+  const limitsFor = (unit) => (unit === "°F" ? [50, 113] : [10, 45]);
+  const validTemperature = (value, unit) => {
+    const [min, max] = limitsFor(unit);
+    return Number.isInteger(value) && value >= min && value <= max;
+  };
+  // A dashboard can still have the previous integration's state during an update.
+  const legacyHalf = (point) =>
+    Number.isFinite(point?.temperature) &&
+    point.temperature >= 10 &&
+    point.temperature <= 45 &&
+    point.temperature % 1 === 0.5;
   const converted = (value, original, unit) =>
     original === unit
       ? value
       : unit === "°F"
         ? Math.round(value * 1.8 + 32)
-        : Math.round(((value - 32) * 10) / 9) / 2;
-  // HA reports setpoints in tenths of a degree Celsius or whole degrees Fahrenheit.
+        : Math.round((value - 32) / 1.8);
   const setpoint = (celsius, unit) =>
-    unit === "°C"
-      ? Math.round(celsius * 10) / 10
-      : Math.round(celsius * 1.8 + 32);
+    Math.round(unit === "°C" ? celsius : celsius * 1.8 + 32);
 
   function validCurve(curve) {
     if (
@@ -603,17 +610,13 @@
       curve.points.length !== PHASES.length
     )
       return false;
-    const [min, max, step] = limitsFor(curve.unit);
     let last = -1;
     for (const point of curve.points) {
       if (
         !point ||
         typeof point.time !== "string" ||
         !TIME.test(point.time) ||
-        !Number.isFinite(point.temperature) ||
-        point.temperature < min ||
-        point.temperature > max ||
-        !Number.isInteger(point.temperature / step)
+        !validTemperature(point.temperature, curve.unit)
       )
         return false;
       const offset =
@@ -741,7 +744,7 @@
           <input type="time" aria-label="${name} time" ${i === DAYTIME ? 'aria-description="When the whole bed is empty after Wake-up, or by this time, whichever comes first."' : ""} required>
           <div class="degrees">
             <button aria-label="Lower ${name} temperature">${icon("minus")}</button>
-            <label><input type="number" inputmode="decimal" required aria-label="${name} temperature"><span>°</span></label>
+            <label><input type="number" inputmode="numeric" required aria-label="${name} temperature"><span>°</span></label>
             <button aria-label="Raise ${name} temperature">${icon("plus")}</button>
           </div>
         </div>`,
@@ -825,7 +828,7 @@
               const t =
                 (minutes(p.time) + Number(btn.dataset.shift) + 1440) % 1440;
               p.time = clockTime(t);
-            } else p.temperature += Number(btn.dataset.temp) * this.step;
+            } else p.temperature += Number(btn.dataset.temp);
           }
           this.populate();
           this.edit();
@@ -875,7 +878,13 @@
         const current = Number.isFinite(value)
           ? value
           : this.initial.points[i].temperature;
-        this.change(i, current + steps * this.step);
+        this.change(i, current + steps);
+      };
+      field.onkeydown = (event) => {
+        if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+          event.preventDefault();
+          adjust(event.key === "ArrowUp" ? 1 : -1);
+        }
       };
       row
         .querySelectorAll("button")
@@ -916,7 +925,7 @@
           id: event.pointerId,
           range,
           center,
-          pixels: Math.max(4, (54 * height * this.step) / (114 * range)),
+          pixels: Math.max(4, (54 * height) / (114 * range)),
           y: event.clientY,
           value: this.draft.points[i].temperature,
         };
@@ -930,7 +939,7 @@
         const steps = Math.round(
           (this.drag.y - event.clientY) / this.drag.pixels,
         );
-        const target = this.drag.value + steps * this.step;
+        const target = this.drag.value + steps;
         if (target !== this.draft.points[i].temperature) this.change(i, target);
       };
       knot.onlostpointercapture = () => {
@@ -941,10 +950,7 @@
     }
 
     change(i, value) {
-      const temp = Math.max(
-        this.min,
-        Math.min(this.max, Math.round(value / this.step) * this.step),
-      );
+      const temp = Math.max(this.min, Math.min(this.max, Math.round(value)));
       this.draft.points[i].temperature = temp;
       this.rows[i].querySelector("[type=number]").value = temp;
       this.edit();
@@ -963,7 +969,18 @@
       return this.card.value(this.side + "_follow_curve") === "on";
     }
     data(side) {
-      return this.card.state(side + "_curve_phase")?.attributes ?? {};
+      const data = this.card.state(side + "_curve_phase")?.attributes ?? {};
+      const curve = data.curve;
+      if (
+        curve?.unit !== "°C" ||
+        !Array.isArray(curve.points) ||
+        !curve.points.some(legacyHalf)
+      )
+        return data;
+      const points = curve.points.map((p) =>
+        legacyHalf(p) ? { ...p, temperature: Math.round(p.temperature) } : p,
+      );
+      return { ...data, curve: { ...curve, points } };
     }
     name(side) {
       return this.card.$("[data-side=" + side + "] h3").textContent;
@@ -1076,17 +1093,14 @@
       this.saved = validCurve(data.curve);
       this.revision = data.revision;
       const unit = this.card.unit;
-      [this.min, this.max, this.step] = limitsFor(unit);
+      [this.min, this.max] = limitsFor(unit);
       const current = this.card.limits(side).target;
       const base =
         current === null
           ? unit === "°F"
             ? 72
             : 22
-          : Math.max(
-              this.min,
-              Math.min(this.max, Math.round(current / this.step) * this.step),
-            );
+          : Math.max(this.min, Math.min(this.max, Math.round(current)));
       this.initial = this.saved
         ? profileFor(data.curve, unit)
         : {
@@ -1115,7 +1129,7 @@
         Object.assign(row.querySelector("[type=number]"), {
           min: this.min,
           max: this.max,
-          step: this.step,
+          step: 1,
           value: item.temperature,
         });
         const knot = this.knots[i];
@@ -1236,25 +1250,21 @@
       for (const btn of this.dialog.querySelectorAll(
         "[data-shift],[data-temp]",
       )) {
-        const d = Number(btn.dataset.temp ?? 0) * this.step;
+        const d = Number(btn.dataset.temp ?? 0);
         btn.disabled =
           locked ||
           !valid ||
           this.draft.points.some(
             (p) => p.temperature + d < this.min || p.temperature + d > this.max,
           );
-        if (d) btn.textContent = (d < 0 ? "−" : "+") + this.step + "°";
+        if (d) btn.textContent = d < 0 ? "−1°" : "+1°";
       }
       this.$(".plot").inert = locked;
       this.$(".close-night").disabled = !!this.busy;
       let temperatureError = false;
       this.rows.forEach((row, i) => {
         const { temperature: temp, time } = this.draft.points[i];
-        const wrong =
-          !Number.isFinite(temp) ||
-          temp < this.min ||
-          temp > this.max ||
-          !Number.isInteger(temp / this.step);
+        const wrong = !validTemperature(temp, this.draft.unit);
         row.querySelector("[type=number]").setAttribute("aria-invalid", wrong);
         row
           .querySelector("label")
@@ -1296,7 +1306,7 @@
           ? "Home Assistant disconnected."
           : !valid
             ? temperatureError
-              ? `Use ${this.min}–${this.max}${this.draft.unit} in ${this.step}° steps.`
+              ? `Use ${this.min}–${this.max}${this.draft.unit} in 1° steps.`
               : "Set times in order, with Daytime after Wake-up and before the next bedtime."
             : this.error;
       message.hidden = !message.textContent || !!this.discard;
@@ -1319,7 +1329,7 @@
         data.status !== "following" ||
         !running ||
         wanted === null ||
-        wanted === this.card.limits(side).target;
+        wanted === this.card.limits(side).displayTarget;
       apply.disabled = locked || unsafe;
       if (!apply.hidden) apply.textContent = "Use " + wanted + "° now";
       for (const btn of this.dialog.querySelectorAll("[data-run]")) {
@@ -1738,17 +1748,15 @@
         target <= max;
       const blocked =
         this.pending.has(side) || this.pending.has("turn_off_both");
-      // HA reports whole degrees for this climate entity in Fahrenheit.
-      const step =
-        this.unit === "°F" ? 1 : number(attrs?.target_temp_step) || 0.5;
       return {
         on,
         ready,
         target,
+        // Keep the reported value for demand and stale command checks.
+        displayTarget: target === null ? null : Math.round(target),
         current,
         min,
         max,
-        step,
         valid,
         canSet: valid && on && !this.fault && !blocked,
         canPower: ready && !blocked && (on || (valid && !this.fault)),
@@ -1783,10 +1791,10 @@
         this.cancelDraft(side);
       const submitting = this.pending.get(side);
       const shown = canSet
-        ? (this.drafts.get(side)?.temperature ?? target)
+        ? (this.drafts.get(side)?.temperature ?? limits.displayTarget)
         : on && ready && !this.fault && submitting?.unit === this.unit
-          ? (submitting.temperature ?? target)
-          : target;
+          ? (submitting.temperature ?? limits.displayTarget)
+          : limits.displayTarget;
       const zone = this.$(`[data-side="${side}"]`);
       const name = this.config[side + "_name"]?.trim() || SIDE_LABELS[side];
       const button = (action) => this.buttons[side + "_" + action];
@@ -1967,15 +1975,12 @@
 
     // Combine repeated taps, but never let a delayed adjustment wake a stopped bed.
     adjust(side, direction) {
-      const { canSet, target, step, min, max } = this.limits(side);
+      const { canSet, target, displayTarget, min, max } = this.limits(side);
       if (!canSet) return;
-      const start = this.drafts.get(side)?.temperature ?? target;
+      const start = this.drafts.get(side)?.temperature ?? displayTarget;
       this.cancelDraft(side);
-      const temperature = Math.max(
-        min,
-        Math.min(max, Number((start + direction * step).toFixed(2))),
-      );
-      if (temperature !== target) {
+      const temperature = Math.max(min, Math.min(max, start + direction));
+      if (temperature !== displayTarget) {
         const unit = this.unit;
         const timer = setTimeout(() => {
           this.drafts.delete(side);

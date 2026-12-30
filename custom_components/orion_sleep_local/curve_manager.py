@@ -21,7 +21,7 @@ from .const import (
     RECONNECT_WINDOW,
     SIDES,
 )
-from .curve import Curve, Snapshot
+from .curve import PHASES, Curve, Snapshot
 from .protocol import Status
 
 if TYPE_CHECKING:
@@ -54,6 +54,7 @@ class _Plan:
     hold_until: datetime | None = None
     skip_until: datetime | None = None
     daytime: Snapshot | None = None
+    rounded_wake: bool = False
     daytime_applied: date | None = None
     awaiting_report: bool = False
     expected: float | None = None
@@ -77,6 +78,8 @@ class _Plan:
                 saved["hold_until"] = self.hold_until.isoformat()
             elif self.daytime:
                 saved["daytime_until"] = self.daytime.phase_at.isoformat()
+                if self.rounded_wake:
+                    saved["rounded_wake"] = True
             elif self.daytime_applied:
                 saved["daytime_applied"] = self.daytime_applied.isoformat()
         return saved
@@ -171,6 +174,11 @@ class CurveManager:
         revision = item["revision"]
         if type(revision) is not int or revision < 1:
             raise ValueError
+        # Retire drafts based on old targets and make HA write integer JSON
+        # even for whole-valued floats, since Python considers 21.0 == 21.
+        points = item["curve"]["points"]
+        if any(type(p["temperature"]) is float for p in points):
+            revision += 1
         enabled = item.get("enabled") is True
         # Older versions saved "enabled" even when paused or skipping. Require
         # one explicit Resume before trusting an enabled legacy profile.
@@ -192,6 +200,12 @@ class CurveManager:
                 daytime = curve.daytime(curve.at(now), now.tzinfo)
                 if daytime and daytime.phase_at == latest:
                     plan.daytime = daytime
+                    # The hub still has the old Wake-up target. Remember that
+                    # for this pending morning only, even over another reload.
+                    wake = points[PHASES.index("wake_up")]["temperature"]
+                    plan.rounded_wake = curve.unit == "°C" and (
+                        wake % 1 == 0.5 or item.get("rounded_wake") is True
+                    )
             if "daytime_applied" in item:
                 plan.daytime_applied = date.fromisoformat(item["daytime_applied"])
         except ValueError, TypeError, OverflowError:
@@ -337,6 +351,13 @@ class CurveManager:
         if plan.daytime:
             updated = curve.daytime(curve.at(now), now.tzinfo)
             plan.daytime = updated if updated and updated.phase_at > utc else None
+            if plan.rounded_wake and plan.curve:
+                wake = PHASES.index("wake_up")
+                plan.rounded_wake = (
+                    curve.unit == plan.curve.unit
+                    and curve.points[wake].temperature
+                    == plan.curve.points[wake].temperature
+                )
         plan.curve = curve
         plan.revision += 1
         self._changed(side)
@@ -398,6 +419,8 @@ class CurveManager:
                 plan.daytime_applied = None
             if state == "waiting" and plan.daytime:
                 when, target = plan.daytime.phase_at, plan.daytime.target
+        if plan.daytime is None:
+            plan.rounded_wake = False
         if when and when.microsecond:
             # Keep the timer and whole-second timestamp sensor aligned without
             # applying a gradual step before the new level takes effect.
@@ -691,12 +714,13 @@ class CurveManager:
                 if plan.daytime:
                     now = dt_util.now()
                     wake = plan.curve.at(now)
+                    expected = wake.target - 0.5 if plan.rounded_wake else wake.target
                     target = status.zones[side].target
                     if (
                         plan.daytime.phase_at <= now.astimezone(UTC)
                         or wake.night != plan.daytime.night
                         or target is None
-                        or abs(wake.target - target) > 0.005001
+                        or abs(expected - target) > 0.005001
                     ):
                         plan.daytime = None
             elif previous is None:

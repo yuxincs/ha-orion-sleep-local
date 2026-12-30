@@ -97,10 +97,10 @@ try {
   const raise = control("Raise Right temperature");
   await expect(target).toHaveText("22°C");
   await raise.click();
-  await expect(target).toHaveText("22.5°C");
+  await expect(target).toHaveText("23°C");
   await expect(target).toHaveAttribute("aria-busy", "false");
   await expect(raise).toBeEnabled();
-  await expect(target).toHaveText("22.5°C");
+  await expect(target).toHaveText("23°C");
   await expect(rightPillow).toHaveAttribute("data-occupancy", "empty");
 
   // Edit the locally stored plan, then re-open it via HA state, not the draft.
@@ -128,7 +128,7 @@ try {
       name: "Daytime temperature",
       exact: true,
     }),
-  ).toHaveValue("23");
+  ).toHaveValue("24");
   await expect(
     editor.getByRole("spinbutton", {
       name: "Early night temperature",
@@ -146,7 +146,7 @@ try {
   );
   await follow.click();
   await expect(follow).toHaveAttribute("aria-checked", "true");
-  await expect(editor.locator(".when")).toHaveText(/^Starts at .+ · 22\.5°C$/);
+  await expect(editor.locator(".when")).toHaveText(/^Starts at .+ · 23°C$/);
   await expect(card.locator("[data-side=right] .target")).toHaveAttribute(
     "aria-pressed",
     "false",
@@ -154,16 +154,16 @@ try {
   await follow.click();
   await expect(follow).toHaveAttribute("aria-checked", "false");
   await control("Close curve editor").click();
-  await expect(target).toHaveText("22.5°C");
+  await expect(target).toHaveText("23°C");
 
   await expect(target).toHaveAttribute("aria-pressed", "true");
   await target.click();
   await expect(target).toHaveAttribute("aria-pressed", "false");
-  await expect(target).toHaveText("22.5°C");
+  await expect(target).toHaveText("23°C");
   await expect(flow).toBeHidden();
   await target.click();
   await expect(target).toHaveAttribute("aria-pressed", "true");
-  await expect(target).toHaveText("22.5°C");
+  await expect(target).toHaveText("23°C");
   await expect(flow).toBeVisible();
 
   const settingsButton = control("Bed settings");
@@ -228,7 +228,7 @@ try {
   await setBedOptions(true);
   await expect(rightPillow).toHaveAccessibleName("Left side occupied");
   await expect(leftPillow).toHaveAccessibleName("Right side empty");
-  await expect(target).toHaveText("22.5°C");
+  await expect(target).toHaveText("23°C");
   await control("Bed details").click();
   await expect(control("Left heart rate, 68 bpm")).toBeVisible();
   await settingsButton.click();
@@ -265,7 +265,7 @@ try {
   await expect(vitals).toBeHidden();
   await expect(leftPillow).toHaveAccessibleName("Right side occupied");
   await expect(rightPillow).toHaveAccessibleName("Left side empty");
-  await expect(target).toHaveText("22.5°C");
+  await expect(target).toHaveText("23°C");
 
   await button("Add card").click();
   await page.getByRole("tab", { name: "By card", exact: true }).click();
@@ -279,7 +279,7 @@ try {
   await expect(leftPillow).toHaveAccessibleName("Right side occupied");
   await control("Bed details").click();
   await expect(control("Right heart rate, 68 bpm")).toBeVisible();
-  await expect(target).toHaveText("22.5°C");
+  await expect(target).toHaveText("23°C");
 
   // With HA Left occupied, the left pillow and details must follow it.
   await setBedOptions(false);
@@ -287,7 +287,7 @@ try {
   await expect(leftPillow).toHaveAccessibleName("Right side empty");
   await control("Bed details").click();
   await expect(control("Left heart rate, 68 bpm")).toBeVisible();
-  await expect(control("Right power, target 22.5°C")).toBeVisible();
+  await expect(control("Right power, target 23°C")).toBeVisible();
   await settingsButton.click();
   await expect(followBed).not.toBeChecked();
   await expect(followBed).toHaveAccessibleDescription(/30 seconds/);

@@ -49,7 +49,7 @@ The card shows the bed **from the foot, facing the pillows**. Home Assistant’s
 
 ## 4. Use the controls
 
-- **Power and temperature** — Tap the large temperature to turn that side on or off. Use **−** and **+** to adjust the target. **Now** shows the measured pad temperature.
+- **Power and temperature** — Tap the large temperature to turn that side on or off. Each tap of **−** or **+** changes the target by 1 °C or 1 °F. **Now** shows the measured pad temperature.
 - **Bed details** — Tap **•••** to see occupancy, heart rate, breathing rate and room humidity. Tap the gear for quiet mode, the hub light and **Turn off both sides**.
 - **Overnight schedule** — Tap **Schedule** under either side, adjust the times and temperatures, then tap **Save curve**. Enable **Follow curve** to start that side at bedtime, even when the bed is empty. Home Assistant runs the schedule with the dashboard closed. **Hold** and **Skip tonight** survive restarts.
 - **Daytime** — Every curve ends with this fifth point. Choose a temperature and the latest time to apply it. After **Wake-up**, the target changes when the bed is empty or at that time, whichever comes first. [See an example night](docs/temperature-curve.md#daytime).

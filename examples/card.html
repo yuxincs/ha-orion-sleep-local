@@ -214,7 +214,7 @@
         return {
           min_temp: unit.value === "°F" ? 50 : 10,
           max_temp: unit.value === "°F" ? 113 : 45,
-          target_temp_step: 0.5,
+          target_temp_step: 1,
         };
       }
       function reset() {
@@ -244,7 +244,7 @@
             !echo &&
             (!["left", "right"].includes(scenario.value) ||
               scenario.value === side);
-          const temperature = fahrenheit ? (left ? 68 : 78) : left ? 20 : 25.5;
+          const temperature = fahrenheit ? (left ? 68 : 78) : left ? 20 : 26;
           const current_temperature =
             scenario.value === "idle"
               ? temperature
@@ -342,7 +342,7 @@
           add("climate", side, state, {
             ...attributes,
             ...limits(),
-            temperature: convert(attributes.temperature, 2),
+            temperature: convert(attributes.temperature, 1),
             current_temperature,
           });
           if (state !== "unavailable")

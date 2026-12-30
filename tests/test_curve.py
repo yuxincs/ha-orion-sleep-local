@@ -13,7 +13,7 @@ NY = ZoneInfo("America/New_York")
 
 def profile(
     times=("22:00", "23:00", "03:00", "07:00", "09:00"),
-    targets=(20, 21, 19.5, 19.5, 19.5),
+    targets=(20, 21, 20, 20, 20),
     mode="steps",
     unit="°C",
 ):
@@ -27,13 +27,21 @@ def profile(
     }
 
 
+def _assert_integer_targets(curve):
+    """Numeric equality alone would accept a floating-point value like 20.0."""
+    assert all(type(p.temperature) is int for p in curve.points)
+    assert all(type(p["temperature"]) is int for p in curve.as_dict()["points"])
+
+
+@pytest.mark.parametrize("from_storage", [False, True])
 @pytest.mark.parametrize(
     ("unit", "targets"),
-    [("°C", (10, 20.5, 30, 45.0, 23.5)), ("°F", (50, 68.0, 69, 113, 77))],
+    [("°C", (10, 20.0, 30, 45.0, 23)), ("°F", (50, 68.0, 69, 113, 77))],
 )
-def test_round_trip_and_no_mutable_references(unit, targets):
+def test_round_trip_and_no_mutable_references(unit, targets, from_storage):
     data = profile(unit=unit, targets=targets)
-    curve = Curve.parse(data)
+    curve = Curve.parse(data, from_storage=from_storage)
+    _assert_integer_targets(curve)
     original = curve.as_dict()
     assert original == data
     assert Curve.parse(original) == curve
@@ -110,6 +118,7 @@ def test_reject_non_increasing_or_multiple_day_times(times):
         Curve.parse(profile(times=times))
 
 
+@pytest.mark.parametrize("from_storage", [False, True])
 @pytest.mark.parametrize(
     ("unit", "value"),
     [
@@ -121,16 +130,32 @@ def test_reject_non_increasing_or_multiple_day_times(times):
         ("°C", 9.5),
         ("°C", 45.5),
         ("°C", 20.25),
+        ("°C", 20.75),
         ("°F", 49),
         ("°F", 114),
         ("°F", 68.5),
         ("°F", 10**500),
     ],
 )
-def test_reject_out_of_range_or_off_grid_temperature(unit, value):
+def test_reject_out_of_range_or_off_grid_temperature(unit, value, from_storage):
     good = 68 if unit == "°F" else 20
+    raw = profile(unit=unit, targets=(good, value, good, good, good))
     with pytest.raises(ValueError):
-        Curve.parse(profile(unit=unit, targets=(good, value, good, good, good)))
+        Curve.parse(raw, from_storage=from_storage)
+
+
+@pytest.mark.parametrize("mode", ["steps", "gradual"])
+def test_only_stored_celsius_profiles_round_half_degrees_up(mode):
+    targets = (10.5, 20.5, 21.5, 44.5, 18.5)
+    raw = profile(mode=mode, targets=targets)
+    with pytest.raises(ValueError):
+        Curve.parse(raw)
+    restored = Curve.parse(raw, from_storage=True)
+    _assert_integer_targets(restored)
+    assert restored.as_dict() == profile(mode=mode, targets=(11, 21, 22, 45, 19))
+    assert raw == profile(mode=mode, targets=targets)
+    assert Curve.parse(restored.as_dict()) == restored
+    assert Curve.parse(restored.as_dict(), from_storage=True) == restored
 
 
 @pytest.mark.parametrize(
@@ -159,14 +184,13 @@ def test_reject_out_of_range_or_off_grid_temperature(unit, value):
     ],
 )
 def test_only_stored_nights_gain_daytime(night, upgraded):
-    """Preserve the wake temperature, even when little time remains before bed."""
+    """Daytime inherits the rounded wake target even on very long nights."""
     original = profile(times=night, targets=(23.5, 20, 21, 25.5))
     with pytest.raises(ValueError, match="five points"):
         Curve.parse(original)
     migrated = Curve.parse(original, from_storage=True)
-    assert migrated.as_dict() == profile(
-        times=upgraded, targets=(23.5, 20, 21, 25.5, 25.5)
-    )
+    _assert_integer_targets(migrated)
+    assert migrated.as_dict() == profile(times=upgraded, targets=(24, 20, 21, 26, 26))
     assert len(original["points"]) == 4
     assert Curve.parse(migrated.as_dict()) == migrated
     assert Curve.parse(migrated.as_dict(), from_storage=True) == migrated
@@ -188,7 +212,7 @@ def test_exact_phases_across_midnight_and_daytime_hold():
     curve = Curve.parse(profile())
     start = datetime(2026, 1, 1, 22, tzinfo=NY)
     boundaries = [start + timedelta(hours=h) for h in (0, 1, 5, 9, 24)]
-    targets = [20, 21, 19.5, 19.5, 20]
+    targets = [20, 21, 20, 20, 20]
     for i, phase in enumerate(PHASES):
         end = boundaries[i + 1]
         expected = Snapshot(
@@ -217,26 +241,50 @@ def test_exact_phases_across_midnight_and_daytime_hold():
 
 
 def test_gradual_targets_in_both_directions_and_flat_segments():
-    curve = Curve.parse(profile(mode="gradual"))
+    curve = Curve.parse(profile(mode="gradual", targets=(20, 22, 19, 19, 19)))
     start = datetime(2026, 1, 1, 22, tzinfo=UTC)
     first = curve.at(start)
-    assert (first.target, first.next_target, first.next_phase_target) == (20, 20.5, 21)
+    assert (first.target, first.next_target, first.next_phase_target) == (20, 21, 22)
     assert first.next_at == start + timedelta(minutes=30)
     assert first.next_phase_at == start + timedelta(hours=1)
     assert curve.at(first.next_at - timedelta.resolution) == first
     middle = curve.at(first.next_at)
     assert middle.phase == "bedtime" and middle.phase_at == start
-    assert middle.target == 20.5 and middle.next_at == first.next_phase_at
+    assert middle.target == 21 and middle.next_at == first.next_phase_at
     cooling = curve.at(middle.next_at)
-    assert cooling.target == 21 and cooling.next_target == 20.5
+    assert cooling.target == 22 and cooling.next_target == 21
     assert cooling.next_at == datetime(2026, 1, 2, 0, 20, tzinfo=UTC)
     flat = curve.at(cooling.next_phase_at)
-    assert flat.target == flat.next_target == 19.5
+    assert flat.target == flat.next_target == 19
     assert flat.next_at == flat.next_phase_at == datetime(2026, 1, 2, 7, tzinfo=UTC)
     wake = curve.at(flat.next_at)
     assert wake.phase == "wake_up"
-    assert wake.target == 19.5 and wake.next_target == 20
+    assert wake.target == 19 and wake.next_target == 20
     assert wake.next_at == start + timedelta(days=1)
+
+
+@pytest.mark.parametrize(
+    ("initial", "endpoint", "sequence"),
+    [
+        (20.5, 23, (21, 22, 23)),
+        (23, 20.5, (23, 22, 21)),
+        (23.5, 21.5, (24, 23, 22)),
+        (21.5, 21, (22, 21)),
+        (20.5, 21, (21, 21)),
+    ],
+)
+def test_gradual_timing_uses_rounded_saved_targets(initial, endpoint, sequence):
+    raw = profile(mode="gradual", targets=(initial, endpoint, 19, 19, 19))
+    curve = Curve.parse(raw, from_storage=True)
+    start = datetime(2026, 1, 1, 22, tzinfo=UTC)
+    change = curve.at(start)
+    for i, expected in enumerate(sequence[1:], 1):
+        assert change.target == sequence[i - 1]
+        assert change.next_target == expected
+        assert change.next_at == start + timedelta(hours=i) / (len(sequence) - 1)
+        change = curve.at(change.next_at)
+    assert change.target == sequence[-1]
+    assert change.phase == "early_night"
 
 
 @pytest.mark.parametrize("latest", ["06:59", "07:00", "22:00", "23:45"])
@@ -284,18 +332,21 @@ def test_fahrenheit_steps_convert_individually_without_rounding_drift():
     assert all(s.next_phase_target == 21.67 for s in steps[:3])
 
 
-def test_subsecond_deadlines_always_advance_and_hit_the_endpoint():
+@pytest.mark.parametrize(("unit", "low", "high"), [("°C", 10, 45), ("°F", 50, 113)])
+def test_fractional_second_deadlines_advance_and_hit_the_endpoint(unit, low, high):
     curve = Curve.parse(
         profile(
             times=("00:00", "00:01", "00:02", "00:03", "00:04"),
-            targets=(10, 45, 10, 20, 19),
+            targets=(low, high, low, high, low),
             mode="gradual",
+            unit=unit,
         )
     )
     start = datetime(2026, 1, 1, tzinfo=UTC)
     state = curve.at(start)
-    for step in range(70):
-        assert state.target == 10 + step / 2
+    for degree in range(low, high):
+        expected = degree if unit == "°C" else round((degree - 32) * 5 / 9, 2)
+        assert state.target == expected
         assert curve.at(state.next_at - timedelta.resolution) == state
         following = curve.at(state.next_at)
         assert following.target == state.next_target
@@ -306,11 +357,16 @@ def test_subsecond_deadlines_always_advance_and_hit_the_endpoint():
 
 
 def test_spring_gap_collapses_missing_events_to_latest_phase():
-    curve = Curve.parse(profile(times=("22:00", "02:10", "02:50", "07:00", "09:00")))
+    curve = Curve.parse(
+        profile(
+            times=("22:00", "02:10", "02:50", "07:00", "09:00"),
+            targets=(20, 21, 19, 23, 21),
+        )
+    )
     transition = datetime(2026, 3, 8, 7, tzinfo=UTC)
     before = curve.at(datetime(2026, 3, 8, 1, 59, tzinfo=NY))
     assert before.next_at == before.next_phase_at == transition
-    assert before.next_target == before.next_phase_target == 19.5
+    assert before.next_target == before.next_phase_target == 19
     after = curve.at(transition.astimezone(NY))
     assert after.phase == "late_night" and after.phase_at == transition
     assert after.night == date(2026, 3, 7)
@@ -332,16 +388,16 @@ def test_skipped_bedtime_preserves_hold_then_uses_the_first_effective_target():
     curve = Curve.parse(
         profile(
             times=("02:10", "02:30", "03:00", "07:00", "09:00"),
-            targets=(20, 21, 19.5, 22.5, 21),
+            targets=(20, 21, 19, 23, 21),
             mode="gradual",
         )
     )
     hold = curve.at(datetime(2026, 3, 7, 18, tzinfo=NY))
-    assert hold.phase == "wake_up" and hold.target == 22.5
+    assert hold.phase == "wake_up" and hold.target == 23
     assert hold.next_at == curve.phase_time(date(2026, 3, 8), "bedtime", NY)
     resumed = curve.at(hold.next_at.astimezone(NY))
     assert resumed.phase == "late_night"
-    assert resumed.target == hold.next_target == 19.5
+    assert resumed.target == hold.next_target == 19
 
 
 def test_gradual_dst_changes_use_elapsed_time():
@@ -354,9 +410,9 @@ def test_gradual_dst_changes_use_elapsed_time():
     )
     spring = curve.at(datetime(2026, 3, 8, 3, tzinfo=NY))
     assert spring.target == 21  # Halfway through two actual hours.
-    assert spring.next_at == datetime(2026, 3, 8, 7, 30, tzinfo=UTC)
+    assert spring.next_at == datetime(2026, 3, 8, 8, tzinfo=UTC)
     autumn = curve.at(datetime(2026, 11, 1, 1, fold=1, tzinfo=NY))
-    assert autumn.target == 20.5  # One hour into four actual hours.
+    assert autumn.target == 20  # One hour into four actual hours.
     assert autumn.next_at == datetime(2026, 11, 1, 7, tzinfo=UTC)
 
 

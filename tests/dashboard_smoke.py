@@ -82,9 +82,9 @@ async def test_dashboard(hass, hass_client_no_auth, hass_owner_user, local_auth,
         stop_reporting()
     assert runner.returncode == 0
     assert hub.commands == [
-        "SET LEFT 22.5",
+        "SET LEFT 23",
         "CLEAR LEFT",
-        "SET LEFT 22.5",
+        "SET LEFT 23",
         "FAN QUIET ON",
         "CLEAR BOTH",
     ]

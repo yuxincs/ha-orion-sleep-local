@@ -44,7 +44,7 @@ class OrionConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     """One config entry per physical hub, regardless of MQTT connection."""
 
     VERSION = 1
-    MINOR_VERSION = 2
+    MINOR_VERSION = 3
 
     def __init__(self) -> None:
         self._config: dict[str, Any] = {}

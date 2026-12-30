@@ -6,13 +6,13 @@ Tap **Schedule** under either temperature. The tabs match the view from the foot
 
 ## Edit a night
 
-1. Select the side. A new curve starts flat at its reported target, or 72 °F or 22 °C if unavailable.
+1. Select the side. A new curve starts flat at the reported target rounded to the nearest degree, or 72 °F or 22 °C if unavailable.
 2. Drag a dot up or down, tap **−** or **+**, or type a temperature. Tap the time in the same row to move a change. Keyboard users can focus a dot and press the arrow keys.
 3. Choose **Steps** to hold each target until the next point or **Gradual** to spread changes across each interval through **Wake-up**. The dashed line shows the final [Daytime](#daytime) step.
 4. Tap **Save curve**. Saving never sends a bed command. If the side is already following a curve, **Use … now** lets you apply a changed target immediately.
 5. Turn on **Follow curve** to start that side automatically at bedtime. The card shows **Starts at** with the next bedtime. Open the curve to see the starting temperature too. You can still tap the large temperature on the main card to control power manually.
 
-The sliders button opens **Curve options**. Shift all times by 15 minutes, warm or cool every point by one increment, or copy the other side's points and shape. Copying preserves each side's power and Follow settings. All edits preview before saving. **Cancel** restores the saved curve.
+The sliders button opens **Curve options**. Shift all times by 15 minutes, warm or cool every point by 1 °C or 1 °F, or copy the other side's points and shape. Copying preserves each side's power and Follow settings. All edits preview before saving. **Cancel** restores the saved curve.
 
 The first four points follow [Orion's bedtime, early night, late night, and wake-up stages](https://orionsleep.com/pages/features). Enter all five points in order within 24 hours of bedtime. They may cross midnight. The graph shows targets. The pad takes time to reach them.
 
@@ -21,7 +21,9 @@ The first four points follow [Orion's bedtime, early night, late night, and wake
 | Time | 10:30 PM | 1:00 AM | 4:30 AM | 7:00 AM | When empty or by 9 AM |
 | Target | 68 °F | 66 °F | 69 °F | 74 °F | 72 °F |
 
-At 10:30 PM this side turns on at 68 °F, even if the hub is off. With **Steps**, the first change is to 66 °F at 1 AM. With **Gradual**, the target drops to 67 °F at 11:45 PM and to 66 °F at 1 AM. A gradual curve uses 1 °F or 0.5 °C increments in the unit saved with the profile.
+At 10:30 PM this side turns on at 68 °F, even if the hub is off. With **Steps**, the first change is to 66 °F at 1 AM. With **Gradual**, the target drops to 67 °F at 11:45 PM and to 66 °F at 1 AM. A gradual curve changes by 1 °F or 1 °C at a time, using the unit saved with the profile.
+
+Home Assistant saves whole degrees in the unit you choose. A time-only edit keeps the original unit and targets even if you’ve switched the dashboard to another unit.
 
 ## Daytime
 
@@ -84,6 +86,8 @@ Times use Home Assistant's configured time zone. A repeated local time runs on i
 
 ## After an update
 
+Existing half-degree Celsius points round up once when the integration loads. For example, 20.5 °C becomes 21 °C. Your times, holds, skips and safety pauses stay in place. Rounding sends no command to the bed.
+
 Older four-point curves gain a Daytime point with the same temperature as Wake-up. Its deadline is two hours later, or one minute before the next bedtime if that comes first. If Wake-up was already one minute before bedtime, it moves one minute earlier along with any directly adjacent points. Bedtime stays fixed. Existing five-point curves keep their settings.
 
 Restart Home Assistant and refresh the dashboard. Your points, curve shape and Follow switches carry over.
@@ -100,7 +104,7 @@ When `daytime_pending` is true, the phase is `wake_up` and `next_at` is the **la
 
 All curve actions target a Follow switch. Use `switch.turn_on` and `switch.turn_off` to enable and disable following. The integration also exposes `orion_sleep_local.hold_curve`, `orion_sleep_local.resume_curve` and `orion_sleep_local.skip_tonight`.
 
-The `save_curve` action requires all five points. To save through **Developer tools → Actions**, replace the example switch ID with your entity. An optional `expected_revision` rejects a stale edit.
+The `save_curve` action requires all five points in whole degrees. If a script or automation sends half degrees, update those values before calling the action. To save through **Developer tools → Actions**, replace the example switch ID with your entity. An optional `expected_revision` rejects a stale edit.
 
 ```yaml
 action: orion_sleep_local.save_curve

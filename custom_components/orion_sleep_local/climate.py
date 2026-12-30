@@ -34,7 +34,7 @@ class OrionClimate(OrionEntity, ClimateEntity):
     _attr_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_min_temp = MIN_TEMP_C
     _attr_max_temp = MAX_TEMP_C
-    _attr_target_temperature_step = 0.5
+    _attr_target_temperature_step = 1
     _attr_supported_features = (
         ClimateEntityFeature.TARGET_TEMPERATURE
         | ClimateEntityFeature.TURN_ON

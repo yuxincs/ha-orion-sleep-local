@@ -7,7 +7,7 @@ import pytest
 from pytest_homeassistant_custom_component.common import async_fire_time_changed_exact
 from test_curve_bedtime import arm
 from test_curve_bedtime import idle as idle
-from test_curve_runtime import BEDTIME, start
+from test_curve_runtime import BEDTIME, FAST_RAMP, start
 from test_curve_runtime import advance as advance
 from test_curve_runtime import curves as curves
 from test_homeassistant import hub as hub
@@ -81,18 +81,18 @@ async def test_interrupted_bedtime_must_still_be_authorized(
 async def test_interrupted_gradual_step_yields_to_current_target(
     hass, hub, curves, interrupt, freezer, advance, applied
 ):
-    await start(curves)
-    await interrupt(15, "SET LEFT 21.5")
+    await start(curves, points=FAST_RAMP)
+    await interrupt(15, "SET LEFT 21")
     freezer.tick(timedelta(seconds=20))
     async_fire_time_changed_exact(hass)
     await asyncio.sleep(0)
     if applied:
-        hub.raw["tec"]["left"]["setpoint"] = 21.5
+        hub.raw["tec"]["left"]["setpoint"] = 21
     hub.push()
     await hass.async_block_till_done()
-    assert hub.commands == ["SET LEFT 21.5", "SET LEFT 21"]
+    assert hub.commands == ["SET LEFT 21", "SET LEFT 20"]
     await advance(10)
-    assert hub.commands == ["SET LEFT 21.5", "SET LEFT 21", "SET LEFT 20.5"]
+    assert hub.commands == ["SET LEFT 21", "SET LEFT 20", "SET LEFT 19"]
 
 
 @pytest.mark.parametrize("applied", [False, True])
@@ -114,12 +114,12 @@ async def test_gap_across_wake_delivers_wake_not_the_missed_step(
     hass, hub, curves, advance, freezer
 ):
     await start(curves, points=((0, 22), (1, 20), (2, 21), (3, 23), (4, 25)))
-    await advance(150)
-    assert hub.commands[-1] == "SET LEFT 22"
-    freezer.tick(timedelta(seconds=34))
+    await advance(135)
+    assert hub.commands[-1] == "SET LEFT 21"
+    freezer.tick(timedelta(seconds=49))
     async_fire_time_changed_exact(hass)
     await hass.async_block_till_done()
     hub.push()
     await hass.async_block_till_done()
-    assert hub.commands[-2:] == ["SET LEFT 22", "SET LEFT 23"]
+    assert hub.commands[-2:] == ["SET LEFT 21", "SET LEFT 23"]
     assert curves.view("left").attributes["daytime_pending"]

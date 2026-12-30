@@ -14,7 +14,7 @@ from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
-from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
+from homeassistant.util.unit_system import METRIC_SYSTEM, US_CUSTOMARY_SYSTEM
 from pytest_homeassistant_custom_component.common import (
     MockConfigEntry,
     async_fire_mqtt_message,
@@ -513,6 +513,29 @@ async def test_interrupt_pending_and_queued_commands(hass, hub, reason):
         for e in results
     )
     assert hub.commands == ["SET LEFT 21"]
+
+
+@pytest.mark.parametrize(
+    ("units", "start", "command"),
+    [(METRIC_SYSTEM, 20, "SET LEFT 21"), (US_CUSTOMARY_SYSTEM, 68, "SET LEFT 20.56")],
+)
+async def test_climate_increments_in_display_degrees(hass, hub, units, start, command):
+    hass.config.units = units
+    hub.raw["tec"]["left"]["setpoint"] = 20
+    hub.push()
+    await hass.async_block_till_done()
+    for side in ("left", "right"):
+        assert hub.state("climate", side).attributes["target_temp_step"] == 1
+    attrs = hub.state("climate", "left").attributes
+    assert attrs["temperature"] == start
+    await hub.call(
+        "climate",
+        "left",
+        "set_temperature",
+        temperature=attrs["temperature"] + attrs["target_temp_step"],
+    )
+    assert hub.commands == [command]
+    assert hub.state("climate", "left").attributes["temperature"] == start + 1
 
 
 async def test_fahrenheit_service(hass, hub):

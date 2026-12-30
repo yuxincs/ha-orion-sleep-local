@@ -46,18 +46,15 @@ const demoCurves = (() => {
     let target = points[i].temperature;
     let next = (points[i + 1] ?? points[0]).temperature;
 
-    const step = unit === "°C" ? 0.5 : 1;
-    const count = Math.abs(next - target) / step;
+    const count = Math.abs(next - target);
     if (active && mode === "gradual" && count) {
-      const delta = Math.sign(next - target) * step;
+      const delta = Math.sign(next - target);
       const done = Math.floor(((instant - start) * count) / (at - start));
       target += done * delta;
       at =
         start + 1000 * Math.ceil(((at - start) * (done + 1)) / (count * 1000));
-      next =
-        target +
-        (Math.floor(((at - start) * count) / (nextPhase - start)) - done) *
-          delta;
+      const due = Math.floor(((at - start) * count) / (nextPhase - start));
+      next = target + (due - done) * delta;
     }
     const celsius = (v) =>
       unit === "°C" ? v : Math.round(((v - 32) * 100) / 1.8) / 100;
@@ -230,6 +227,8 @@ const demoCurves = (() => {
         );
       if (!Array.isArray(points) || points.length !== phases.length)
         throw new Error("A curve requires five points.");
+      if (!points.every((p) => Number.isInteger(p.temperature)))
+        throw new Error("Use whole degrees.");
       plan.curve = { mode, unit, points: structuredClone(points) };
       plan.daytimePending &&=
         running(side) && snapshot(plan.curve).daytime_pending;

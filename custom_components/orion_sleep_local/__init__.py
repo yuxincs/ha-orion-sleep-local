@@ -69,13 +69,13 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
 
 async def async_migrate_entry(hass: HomeAssistant, entry: OrionConfigEntry) -> bool:
-    """Mark support for the optional schedule recovery fields in entry options."""
+    """Mark support for schedule recovery and whole-degree profiles."""
     if entry.version != 1:
         return False
-    if entry.minor_version == 1:
-        # CurveManager validates each saved profile before filling in the new
-        # fields. A missing pause flag must never authorize an automatic start.
-        hass.config_entries.async_update_entry(entry, minor_version=2)
+    if entry.minor_version < 3:
+        # CurveManager validates and normalizes saved profiles on load,
+        # including entries restored from an older backup.
+        hass.config_entries.async_update_entry(entry, minor_version=3)
     return True
 
 

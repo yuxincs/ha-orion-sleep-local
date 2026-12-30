@@ -10,6 +10,7 @@ from pytest_homeassistant_custom_component.common import (
     async_fire_time_changed_exact,
     flush_store,
 )
+from test_curve import profile
 from test_curve_bedtime import DUE, arm
 from test_curve_bedtime import idle as idle
 from test_curve_runtime import BEDTIME, TOMORROW, start
@@ -43,7 +44,7 @@ async def test_ha_stop_preserves_serialized_override(hass, hass_storage, hub, cu
     await flush_store(hass.config_entries._store)
     entries = hass_storage[STORAGE_KEY]["data"]["entries"]
     saved = next(item for item in entries if item["entry_id"] == hub.entry.entry_id)
-    assert saved["minor_version"] == 2
+    assert saved["minor_version"] == 3
     assert saved["options"]["curve_uptime_ms"] == 8_000_000
     assert saved["options"]["temperature_curves"]["left"] == {
         "curve": curves.view("left").attributes["curve"],
@@ -53,6 +54,77 @@ async def test_ha_stop_preserves_serialized_override(hass, hass_storage, hub, cu
         "hold_until": DUE.isoformat(),
         "time_zone": "UTC",
     }
+    assert not hub.commands
+
+
+@pytest.mark.parametrize(
+    ("old", "rounded"),
+    [
+        ((20.5, 19.5, 20.0, 21.5, 24.5), (21, 20, 20, 22, 25)),
+        ((20.0, 19.0, 20.0, 21.0, 24.0), (20, 19, 20, 21, 24)),
+    ],
+)
+@pytest.mark.parametrize("state", ["hold", "skipped", "paused"])
+async def test_upgrade_writes_integer_targets_once_and_preserves_overrides(
+    hass, hass_storage, hub, curves, old, rounded, state
+):
+    """Even profiles containing only whole-valued floats need a storage write."""
+    assert await hass.config_entries.async_unload(hub.entry.entry_id)
+    saved = {
+        "curve": profile(targets=old, mode="gradual"),
+        "revision": 6,
+        "enabled": True,
+        "paused": state == "paused",
+    }
+    if state != "paused":
+        saved["time_zone"] = "UTC"
+    if state == "hold":
+        saved["hold_until"] = (BEDTIME + timedelta(hours=1)).isoformat()
+    elif state == "skipped":
+        saved["skip_until"] = TOMORROW.isoformat()
+    other = {
+        "curve": profile(unit="°F", targets=(68, 69, 70, 72, 73)),
+        "enabled": False,
+        "paused": False,
+        "revision": 9,
+    }
+    options = {
+        "other": "keep",
+        "temperature_curves": {"left": saved, "right": other},
+    }
+    # A clean shutdown saves the clock for an armed curve. Keep it unchanged
+    # so a subsequent reload tests only the profile migration.
+    if state != "paused":
+        options["curve_uptime_ms"] = hub.raw["uptime_ms"]
+    hass.config_entries.async_update_entry(hub.entry, minor_version=2, options=options)
+    assert await hass.config_entries.async_setup(hub.entry.entry_id)
+    await _report(hub)
+    assert hub.entry.runtime_data.curves.view("left").attributes["status"] == state
+    await flush_store(hass.config_entries._store)
+    entries = hass_storage[STORAGE_KEY]["data"]["entries"]
+    stored = next(item for item in entries if item["entry_id"] == hub.entry.entry_id)
+    assert stored["minor_version"] == 3
+    assert stored["options"]["other"] == "keep"
+    profiles = stored["options"]["temperature_curves"]
+    assert profiles["right"] == other
+    assert profiles["left"] == {
+        **saved,
+        "curve": profile(targets=rounded, mode="gradual"),
+        "revision": 7,
+    }
+    assert all(
+        type(point["temperature"]) is int
+        for point in profiles["left"]["curve"]["points"]
+    )
+    with patch.object(
+        hass.config_entries,
+        "async_update_entry",
+        wraps=hass.config_entries.async_update_entry,
+    ) as update:
+        restored = await _reload(hub)
+        update.assert_not_called()
+    assert restored.view("left").attributes["revision"] == 7
+    assert restored.view("left").attributes["status"] == state
     assert not hub.commands
 
 
@@ -162,10 +234,11 @@ async def test_idle_waits_for_live_status_and_only_starts_at_future_bedtime(
 
 
 @pytest.mark.parametrize(
-    ("mode", "elapsed", "deadline"), [("gradual", 24, 30), ("steps", 67, 120)]
+    ("mode", "elapsed", "deadline", "target"),
+    [("gradual", 37, 60, 20), ("steps", 67, 120, 21)],
 )
 async def test_running_side_skips_missed_targets(
-    hub, curves, freezer, advance, mode, elapsed, deadline
+    hub, curves, freezer, advance, mode, elapsed, deadline, target
 ):
     await start(curves, mode=mode)
     restored = await _reload(hub, report=False)
@@ -174,7 +247,7 @@ async def test_running_side_skips_missed_targets(
     assert not hub.commands
     assert restored.view("left").next_at == BEDTIME + timedelta(seconds=deadline)
     await advance(deadline - elapsed)
-    assert hub.commands == ["SET LEFT 21"]
+    assert hub.commands == [f"SET LEFT {target}"]
 
 
 @pytest.mark.parametrize("source", ["climate", "external", "hold"])
@@ -212,11 +285,11 @@ async def test_expired_hold_does_not_clear_the_other_sides_skip(
     await _report(hub)
     assert not hub.commands
     assert restored.view("left").attributes["status"] == "following"
-    assert restored.view("left").next_at == BEDTIME + timedelta(seconds=90)
+    assert restored.view("left").next_at == BEDTIME + timedelta(seconds=120)
     assert restored.view("right").attributes["status"] == "skipped"
     assert restored.view("right").next_at == TOMORROW
-    await advance(25)
-    assert hub.commands == ["SET LEFT 20.5"]
+    await advance(55)
+    assert hub.commands == ["SET LEFT 21"]
 
 
 async def test_skip_tonight_before_bedtime_still_blocks_start(hub, idle, advance):
@@ -294,11 +367,11 @@ async def test_safety_pause_and_resume_both_survive_reload(
     restored = await _reload(hub)
     assert restored.view("left").attributes["status"] == "paused"
     assert restored.view("left").next_at is None
-    await advance(15)
+    await advance(30)
     assert not hub.commands
     await restored.control("left", "resume")
-    assert hub.commands == ["SET LEFT 21.5"]
+    assert hub.commands == ["SET LEFT 21"]
     resumed = await _reload(hub)
     assert resumed.view("left").attributes["status"] == "following"
-    await advance(15)
-    assert hub.commands == ["SET LEFT 21.5", "SET LEFT 21"]
+    await advance(30)
+    assert hub.commands == ["SET LEFT 21", "SET LEFT 20"]

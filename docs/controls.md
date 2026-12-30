@@ -12,10 +12,10 @@ Once you’ve [added the card](../README.md#3-add-the-dashboard-card), you can u
 
 The editor lets you choose a bed, set a title, name each side, and hide heart and breathing rates. With multiple beds, select one per card. Renaming an entity in Home Assistant won’t break the card.
 
-- **Temperatures** — The large number is the target. **Now** shows the measured pad temperature. Gray means the side is off or unavailable.
+- **Temperatures** — The large number shows the target rounded to the nearest degree. **Now** shows the measured pad temperature. Gray means the side is off or unavailable.
 - **Pillows** — A person icon means occupied. A clear pillow means empty. A dash means uncertain or unavailable. Open **Bed details** to see whether the two sensors may be picking up the same sleeper. Occupancy is independent of heating, cooling and power.
 - **Bedding** — Blue light moves toward the foot for cooling and coral light moves toward the pillows for heating. The card [estimates demand](protocol.md#bedding-animation) from confirmed readings. Actual heater and cooler activity is unverified. Enable reduced motion on your device to keep the colors still.
-- **Controls** — Tap the large temperature to turn that side on or off. An off side shows its last reported target in gray. Tap **−** or **+** to adjust an active side in 0.5 °C or 1 °F steps. Consecutive taps send one request after a brief pause. To open Home Assistant’s climate panel, tap **•••** and then the **Now** reading.
+- **Controls** — Tap the large temperature to turn that side on or off. An off side shows its last reported target in gray. Tap **−** or **+** to change an active side by 1 °C or 1 °F. For example, a target of 21.5 °C displays as 22 °C. Tap **+** to set 23 °C. Consecutive taps send one request after a brief pause. To open Home Assistant’s climate panel, tap **•••** and then the **Now** reading.
 - **Temperature curve** — Drag a point, tap a time or adjust a temperature. The sliders button shifts all points together and lets you copy the other side. **Save curve** stores the plan. **Follow curve** turns that side on at bedtime and follows the saved temperatures. [See the timing and override guide](temperature-curve.md).
 - **Bed details (•••)** — See occupancy, heart rate, breathing rate and room humidity. Tap a reading for its history. Tap the up arrow or press Escape to collapse the details.
 - **Bed settings (gear)** — Toggle [**Follow occupancy**](#follow-occupancy) or **Quiet mode**, open **Hub light** to adjust color and brightness, or **Turn off both sides**. Tap outside the popup or press Escape to close it.
@@ -76,7 +76,7 @@ Use the left and right climate entities with the dashboard or standard `climate`
 action: orion_sleep_local.set_temperatures
 data:
   device_id: YOUR_HOME_ASSISTANT_DEVICE_ID
-  left: 21.5
+  left: 22
   right: 23
 ```
 

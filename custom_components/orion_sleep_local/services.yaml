@@ -12,7 +12,7 @@ set_temperatures:
         number:
           min: 10
           max: 45
-          step: 0.1
+          step: 1
           unit_of_measurement: "°C"
           mode: box
     right:
@@ -21,7 +21,7 @@ set_temperatures:
         number:
           min: 10
           max: 45
-          step: 0.1
+          step: 1
           unit_of_measurement: "°C"
           mode: box
 
@@ -68,7 +68,7 @@ save_curve:
               selector:
                 number:
                   mode: box
-                  step: 0.5
+                  step: 1
     expected_revision:
       selector:
         number:

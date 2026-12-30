@@ -109,7 +109,7 @@ During suspected overlap, the second occupancy entity is `unknown` with `possibl
 | Color | `IB RGB <r> <g> <b>` | Requested idle RGB matches |
 | Brightness | `IB DIMMER <percent>` | Percentage matches |
 
-Targets are rounded to two decimal places and validated against the [published Celsius range](https://docs.orionsleep.com/api/devices). The integration sends `SYSTEM ON` only when a new target has been confirmed and the system is still off. Pending startup means the request was accepted. Heating or cooling may take longer.
+The schedule stores whole degrees in the chosen unit. The integration converts targets to Celsius for MQTT, rounds to two decimal places and checks the [published Celsius range](https://docs.orionsleep.com/api/devices). The integration sends `SYSTEM ON` only when a new target has been confirmed and the system is still off. Pending startup means the request was accepted. Heating or cooling may take longer.
 
 At bedtime, a curve can start an off side when the latest report confirms normal fault, safety and water readings. Two simultaneous starts use `SET BOTH`. Before sending `SYSTEM ON`, the integration checks that every unrequested side is disabled and that the bedtime is still valid. Other curve changes require the selected side to be running.
 

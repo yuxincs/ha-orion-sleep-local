@@ -647,6 +647,7 @@ test("batches repeated Fahrenheit taps and converts no units in the browser", as
   const raise = action(page, "Raise Alex temperature");
   await raise.focus();
   await page.keyboard.press("Enter");
+  await expect(action(page, "Alex power, target 69°F")).toBeVisible();
   await page.keyboard.press("Enter");
   await expect(action(page, "Alex power, target 70°F")).toBeVisible();
   await page.evaluate(() => update("humidity", "51"));
@@ -666,29 +667,47 @@ test("batches repeated Fahrenheit taps and converts no units in the browser", as
   expect((await published(page)).at(-1).data.temperature).toBe(113);
 });
 
-test("uses half-degree Celsius steps and respects climate limits", async ({
+test("changes Celsius targets by one degree and respects climate limits", async ({
   page,
 }) => {
   await page.clock.install();
   await page.locator("#unit").selectOption("°C");
-  await action(page, "Lower Sam temperature").click();
+  await page.evaluate(() =>
+    update("right", "heat_cool", {
+      temperature: 25.5,
+      current_temperature: 23.3,
+    }),
+  );
+  const target = zone(page, "right").locator(".target");
+  await expect(target).toHaveText("26°C");
+  await expect(target).toHaveAccessibleName("Sam power, target 26°C");
+  await expect(zone(page, "right").locator(".measured > span")).toHaveText(
+    "Now 23.3°C",
+  );
+  expect(await published(page)).toEqual([]);
+  await action(page, "Raise Sam temperature").click();
+  await expect(target).toHaveText("27°C");
   await page.clock.fastForward(450);
   expect(await published(page)).toEqual([
     {
       domain: "climate",
       service: "set_temperature",
-      data: { entity_id: "climate.demo_right", temperature: 25 },
+      data: { entity_id: "climate.demo_right", temperature: 27 },
     },
   ]);
+  await action(page, "Lower Sam temperature").click();
+  await page.clock.fastForward(450);
+  await expect(target).toHaveText("26°C");
+  expect((await published(page)).at(-1).data.temperature).toBe(26);
   await page.evaluate(() =>
     update("right", "heat_cool", { temperature: 10.2 }),
   );
-  await action(page, "Lower Sam temperature").click();
+  await expect(target).toHaveText("10°C");
   await expect(action(page, "Lower Sam temperature")).toBeDisabled();
-  await page.clock.fastForward(450);
-  expect((await published(page)).at(-1).data.temperature).toBe(10);
-  await page.evaluate(() => update("left", "heat_cool", { temperature: 45 }));
+  await page.evaluate(() => update("left", "heat_cool", { temperature: 44.5 }));
   await expect(action(page, "Raise Alex temperature")).toBeDisabled();
+  await page.clock.fastForward(450);
+  expect(await published(page)).toHaveLength(2);
 });
 
 test("the number toggles only its own side and retains the target while off", async ({
@@ -1075,7 +1094,7 @@ test("keeps one temperature request pending across reconnect and a unit change",
   await expect(target).toBeDisabled();
   await expect(raise).toBeDisabled();
   await page.evaluate(() => window.confirmTemperature());
-  await expect(target).toHaveText("20.5°C");
+  await expect(target).toHaveText("21°C");
   await expect(target).toHaveAttribute("aria-busy", "false");
   await expect(raise).toBeEnabled();
   expect(await published(page)).toEqual([
@@ -1875,6 +1894,97 @@ test("curve options adjust the whole night and the next change applies automatic
   ]);
 });
 
+test("uses whole Celsius degrees for new curves, controls and gradual changes", async ({
+  page,
+}) => {
+  await page.locator("#scenario").selectOption("new");
+  await page.locator("#unit").selectOption("°C");
+  await page.evaluate(() => update("left", "heat_cool", { temperature: 25.5 }));
+  await openCurve(page);
+  const early = degree(page, "Early night");
+  await expect(early).toHaveValue("26");
+  await expect(early).toHaveAttribute("step", "1");
+  for (const value of ["25.5", "25.1"]) {
+    await early.fill(value);
+    await expect(early).toHaveAttribute("aria-invalid", "true");
+    await expect(action(page, "Save curve")).toBeDisabled();
+  }
+  await early.fill("26");
+  await action(page, "Lower Early night temperature").click();
+  await expect(early).toHaveValue("25");
+  await editor(page)
+    .getByRole("slider", { name: "Early night curve point" })
+    .press("ArrowDown");
+  await expect(early).toHaveValue("24");
+  await action(page, "Gradual").click();
+  await action(page, "Curve options").click();
+  const warmer = action(page, "Warmer all night");
+  const cooler = action(page, "Cooler all night");
+  await expect(warmer).toHaveText("+1°");
+  await expect(cooler).toHaveText("−1°");
+  await warmer.click();
+  await expect(early).toHaveValue("25");
+  await expect(degree(page, "Daytime")).toHaveValue("27");
+  await cooler.click();
+  await action(page, "Save curve").click();
+  const saved = (await published(page))[0].data;
+  expect(saved.unit).toBe("°C");
+  expect(saved.points.map((p) => p.temperature)).toEqual([26, 24, 26, 26, 26]);
+  await follow(page).click();
+  await action(page, "Close curve editor").click();
+  const target = zone(page).locator(".target");
+  await expect(target).toHaveText("26°C");
+  await action(page, "Next change").click();
+  await expect(page.locator("#demo-time")).toHaveText("11:45 PM");
+  await expect(target).toHaveText("25°C");
+  await action(page, "Next change").click();
+  await expect(page.locator("#demo-time")).toHaveText("1:00 AM");
+  await expect(target).toHaveText("24°C");
+});
+
+test("rounds existing Celsius half degrees up, including on a time-only save", async ({
+  page,
+}) => {
+  await page.locator("#unit").selectOption("°C");
+  await page.evaluate(() => {
+    const { curve } = hass.states[ids.left_curve_phase].attributes;
+    const targets = [20.5, 18.5, 21, 23, 22.5];
+    update("left_curve_phase", "bedtime", {
+      curve: {
+        ...curve,
+        unit: "°C",
+        points: curve.points.map(({ time }, i) => ({
+          time,
+          temperature: targets[i],
+        })),
+      },
+      planned_temperature: targets[0],
+      next_temperature: targets[1],
+    });
+  });
+  await expect(action(page, "Alex temperature curve")).toContainText(
+    "19° at 1 AM",
+  );
+  await openCurve(page);
+  await expect(degree(page, "Bedtime")).toHaveValue("21");
+  await expect(degree(page, "Early night")).toHaveValue("19");
+  await expect(degree(page, "Daytime")).toHaveValue("23");
+  expect(await published(page)).toEqual([]);
+  await timeInput(page, "Early night").fill("01:10");
+  await action(page, "Save curve").click();
+  const before = (await published(page))[0].data;
+  expect(before.unit).toBe("°C");
+  expect(before.points[1].time).toBe("01:10");
+  expect(before.points.map((p) => p.temperature)).toEqual([21, 19, 21, 23, 23]);
+  await action(page, "Raise Early night temperature").click();
+  await expect(degree(page, "Early night")).toHaveValue("20");
+  await action(page, "Curve options").click();
+  await action(page, "Cooler all night").click();
+  await action(page, "Save curve").click();
+  const after = (await published(page))[1].data;
+  expect(after.points.map((p) => p.temperature)).toEqual([20, 19, 20, 22, 22]);
+});
+
 test("editing the Daytime time in another unit preserves all five temperatures", async ({
   page,
 }) => {
@@ -1901,11 +2011,11 @@ test("time-only edits preserve source temperatures across display unit changes",
   expect(before.unit).toBe("°F");
   expect(before.points[1]).toEqual({ time: "01:10", temperature: 66 });
   await action(page, "Raise Early night temperature").click();
-  await expect(degree(page, "Early night")).toHaveValue("19.5");
+  await expect(degree(page, "Early night")).toHaveValue("20");
   await action(page, "Save curve").click();
   const after = (await published(page))[1].data;
   expect(after.unit).toBe("°C");
-  expect(after.points[1].temperature).toBe(19.5);
+  expect(after.points.map((p) => p.temperature)).toEqual([20, 20, 21, 23, 22]);
   expect(after.expected_revision).toBe(2);
 });
 
