@@ -28,6 +28,7 @@
   const icons = {
     night:
       '<path d="M19.7 15.3A8.6 8.6 0 0 1 8.8 4.2a8.9 8.9 0 1 0 10.9 11.1Z"/><path fill="currentColor" stroke="none" d="m15 2 .9 3.1L19 6l-3.1.9L15 10l-.9-3.1L11 6l3.1-.9ZM20 8l.65 2.35L23 11l-2.35.65L20 14l-.65-2.35L17 11l2.35-.65Z"/>',
+    sun: '<circle cx="12" cy="12" r="4.5"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.93 4.93l1.42 1.42M17.65 17.65l1.42 1.42M4.93 19.07l1.42-1.42M17.65 6.35l1.42-1.42"/>',
     details: '<path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3.5"/>',
     gear: '<path d="M10.4 2h3.2l.9 2.4 2.4 1.4 2.5-.4 1.6 2.8-1.6 2v3.6l1.6 2-1.6 2.8-2.5-.4-2.4 1.4-.9 2.4h-3.2l-.9-2.4-2.4-1.4-2.5.4L3 15.8l1.6-2v-3.6L3 8.2l1.6-2.8 2.5.4 2.4-1.4Z"/><circle cx="12" cy="12" r="3.4"/>',
     up: '<path d="m5.5 15 6.5-6.5 6.5 6.5"/>',
@@ -255,7 +256,7 @@
       <div class="empty" hidden></div>
       <div class="panel">
         <header>
-          ${icon("night")}<h2></h2>
+          ${icon("night")}${icon("sun")}<h2></h2>
           <button id="humidity" data-action="humidity">${icon("humidity")}<span></span></button>
           <div class="header-actions">
             <button data-action="details" aria-label="Bed details" title="Bed details" aria-expanded="false"
@@ -305,8 +306,13 @@
     }
     .panel {
       position:relative; isolation:isolate;
-      background: radial-gradient(ellipse 85% clamp(72px,24cqi,125px) at 50% clamp(80px,27cqi,142px), #73557060, transparent),
-        linear-gradient(180deg, #141b32, #292339 clamp(80px,26cqi,135px), #121420 clamp(140px,46cqi,231px), #0e1019);
+      --sky-now:#544997; --horizon:50%; --sky-offset:0px; --daylight:0;
+      --glow-y:calc(var(--sky-offset) + clamp(84px,28cqi,142px) * (1 - .64 * var(--daylight)));
+      background:radial-gradient(ellipse 72% clamp(68px,23cqi,125px) at var(--horizon) var(--glow-y),
+          color-mix(in srgb,var(--sky-now) calc(44% - 13% * var(--daylight)),transparent),transparent),
+        linear-gradient(180deg,color-mix(in srgb,var(--sky-now) calc(11% + 6% * var(--daylight)),#0f172e),
+          color-mix(in srgb,var(--sky-now) calc(27% - 11% * var(--daylight)),#202038) calc(var(--sky-offset) + clamp(78px,24cqi,130px)),
+          #121420 calc(var(--sky-offset) + clamp(140px,46cqi,231px)),#0e1019);
     }
     [data-tone="cool"] { --accent:#95cdff; --wash:#2762af; --spark:#afdfff; --ripple:url(#cool-wave); }
     [data-tone="warm"] { --accent:#ffac96; --wash:#c04f47; --spark:#ffb797; --ripple:url(#warm-wave); }
@@ -339,6 +345,9 @@
     @keyframes wait { to { opacity:.48; } }
     header { display:flex; align-items:center; gap:9px; padding:10px var(--gap) 0; min-height:54px; }
     header > .icon { height:24px; width:24px; color:#d3d9ff; }
+    header > .icon + .icon {color:#ffe4ca;}
+    .panel[data-day] header > .icon:first-child,
+    .panel:not([data-day]) header > .icon + .icon {display:none;}
     header button { flex:none; min-width:44px; color:#d9ddf1; gap:4px; }
     #humidity { min-width:48px; }
     #humidity .icon { color:#a9c9f9; width:17px; height:17px; }
@@ -393,6 +402,7 @@
       header:has([aria-expanded=true]) > .icon { display:none; }
     }
     @container (max-width:295px) {
+      .panel:has([data-action=details][aria-expanded=true]) {--sky-offset:34px;}
       header > .icon { display:none; }
       header:has([aria-expanded=true]) { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:0 5px; }
       #humidity { grid-column:1; justify-self:start; }
@@ -459,7 +469,8 @@
       color-scheme:dark; color:var(--ink);
       font:inherit; font-size:15px; font-variant-numeric:tabular-nums;
       border-radius:26px; border:1px solid #a0b5ff2e; max-width:none;
-      background:linear-gradient(165deg,#222941,#131723 46%,#111420);
+      --dialog-base:linear-gradient(165deg,#222941,#131723 46%,#111420);
+      background:var(--dialog-base);
       box-shadow:0 24px 68px #0008; overflow:auto; overscroll-behavior:contain;
       scrollbar-width:thin; container-type:inline-size;
     }
@@ -486,6 +497,7 @@
     .bed-settings .error { margin:10px 0 0; }
     .night {
       --top:max(9px,50dvh - 360px);
+      background:radial-gradient(ellipse 95% 236px at 25% 0,color-mix(in srgb,var(--sky-now,transparent) 24%,transparent),transparent 94%),var(--dialog-base);
       width:min(426px,100vw - 16px); max-height:calc(100dvh - var(--top) - 9px);
       margin:var(--top) auto auto; padding:15px 20px 18px;
     }
@@ -508,6 +520,8 @@
     .night .chart { overflow-x:auto; overflow-y:hidden; overscroll-behavior-x:contain; scrollbar-width:thin; }
     .night .plot { position:relative; margin:10px 0 6px; height:clamp(103px,16dvh,139px); user-select:none; -webkit-user-select:none; }
     .plot svg { display:block; width:100%; height:100%; overflow:visible; }
+    .now-line { position:absolute; inset-block:0; width:8px; transform:translateX(-50%); pointer-events:none; background:linear-gradient(#eff3ffdf,#dbe4ff66) center/1.5px 100% no-repeat; }
+    .now-line::before { content:""; display:block; margin:-7px auto 0; width:6px; height:6px; border-radius:50%; background:#edf1ff; }
     .knot { position:absolute; transform:translate(-50%,-50%); width:44px; height:44px; display:grid; place-items:center; color:var(--power,var(--dot)); touch-action:pan-x; cursor:ns-resize; border-radius:50%; }
     .knot::after { content:""; width:10px; height:10px; border-radius:50%; background:#182034; border:2px solid currentColor; box-shadow:0 0 0 5px #ffffff08; }
     .knot[aria-current=time]::after { background:currentColor; box-shadow:0 0 0 6px color-mix(in srgb,currentColor 16%,transparent); }
@@ -835,6 +849,7 @@
     return {
       width,
       positions,
+      offsets,
       cutoff,
       path: night + step + later,
       solid: later ? night + ` M${daytime.x} ${daytime.y}` + later : night,
@@ -842,6 +857,40 @@
       range,
       center,
     };
+  }
+
+  // Align the clock to the handles even when nearby points are spread apart for touch.
+  function timelinePosition({ width, positions, offsets }, offset) {
+    const i = offsets.findLastIndex((start) => start <= offset);
+    const fraction =
+      (offset - offsets[i]) / ((offsets[i + 1] ?? 1440) - offsets[i]);
+    const start = positions[i].x;
+    // The right margin covers the gap until the next bedtime.
+    const end = positions[i + 1]?.x ?? width - 6;
+    return ((start + fraction * (end - start)) / width) * 100 + "%";
+  }
+
+  // Local clock hours, independent of pad temperature and schedule phase.
+  const SKY = [
+    [0, "#544997"],
+    [4, "#33427c"],
+    [5.5, "#8063a0"],
+    [7, "#f59a74"],
+    [8, "#ff9759"],
+    [12, "#ff821f"],
+    [17, "#f88b4a"],
+    [19, "#e77e80"],
+    [21, "#8963bc"],
+    [24, "#544997"],
+  ];
+
+  function skyColor(hour) {
+    const i = SKY.findLastIndex(([start]) => start <= hour);
+    const [start, from] = SKY[i],
+      [end, to] = SKY[i + 1];
+    if (hour === start) return from;
+    const weight = (100 * (hour - start)) / (end - start);
+    return `color-mix(in srgb, ${from}, ${to} ${weight}%)`;
   }
 
   // Only built-in labels and static icons go into markup. User names are
@@ -907,6 +956,7 @@
           <path class="line" stroke="url(#line)" fill="none" stroke-linejoin="round" vector-effect="non-scaling-stroke" stroke-width="2.3"/>
           <path class="daytime-line" stroke="#bcc7ff" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="3 5" vector-effect="non-scaling-stroke"/>
         </svg>
+        <span class="now-line" role="img"></span>
         <div class="knots"></div>
       </div></div>
       <div class="points"></div>
@@ -1447,6 +1497,8 @@
       }
       this.dialog.scrollTop = 0;
       this.$("#curve-title").focus({ preventScroll: true });
+      const chart = this.$(".chart");
+      chart.scrollLeft = this.$(".now-line").offsetLeft - chart.clientWidth / 2;
     }
 
     remember(profile) {
@@ -1559,14 +1611,35 @@
       this.drag = null;
       this.discard = null;
       this.busy = false;
+      this.timeline = null;
       if (this.dialog.open) this.dialog.close();
     }
 
-    graph(phase, index) {
-      const { width, positions, solid, conditional, cutoff } = geometry(
-        this.draft,
-        this.drag,
+    markNow() {
+      if (!this.timeline) return;
+      const marker = this.$(".now-line");
+      const { time, now } = this.card.clock;
+      label(marker, "Current time " + clockLabel(this.card._hass, now));
+      marker.style.left = timelinePosition(
+        this.timeline,
+        elapsed(time, this.timeline.bedtime),
       );
+    }
+
+    graph(phase, index) {
+      const { width, positions, offsets, solid, conditional, cutoff } =
+        geometry(this.draft, this.drag);
+      const times = this.draft.points.map((point) => point.time).join();
+      if (times !== this.timeline?.times) {
+        this.timeline = {
+          width,
+          positions,
+          offsets,
+          times,
+          bedtime: this.draft.points[0].time,
+        };
+        this.markNow();
+      }
       // A 56-unit SVG separation keeps each 44 px pointer target distinct.
       this.$(".plot").style.minWidth = Math.ceil((width * 44) / 56) + "px";
       this.$(".plot svg").setAttribute("viewBox", "0 0 " + width + " 114");
@@ -1952,6 +2025,7 @@
       this.render();
     }
     disconnectedCallback() {
+      this.stopClock();
       this.settingsDialog.close();
       this.curvePanel.close();
       this.visibility.disconnect();
@@ -1977,6 +2051,7 @@
       const old = this._hass;
       this._hass = next;
       if (!next) {
+        this.stopClock();
         this.settingsDialog.close();
         this.curvePanel.close();
         this.cancelDrafts();
@@ -2028,6 +2103,7 @@
       this.device = id;
       this.ids = ids ?? {};
       this.$(".panel").hidden = !ids;
+      if (!ids) this.stopClock();
       this.$(".empty").hidden = !!ids;
       if (!ids)
         this.$(".empty").textContent = id
@@ -2059,10 +2135,68 @@
       );
     }
 
+    stopClock() {
+      clearTimeout(this.minuteTimer);
+      this.minuteTimer = null;
+    }
+
+    // The bed and schedule share one local clock. Its tick updates only
+    // the artwork and time marker and never requests data from the hub.
+    updateClock() {
+      const demo = this.dataset.demoNow;
+      const now = new Date(demo || Date.now());
+      const timeZone = this._hass.config?.time_zone || "UTC";
+      const minute = Math.floor(now.getTime() / 60000);
+      const locale = this._hass.locale;
+      if (
+        this.clock?.minute !== minute ||
+        this.clock.timeZone !== timeZone ||
+        this.clock.locale !== locale
+      ) {
+        const time = now.toLocaleTimeString("en-GB", {
+          timeZone,
+          hourCycle: "h23",
+          hour: "2-digit",
+          minute: "2-digit",
+        });
+        this.clock = { minute, timeZone, time, locale, now };
+        const hour = minutes(time) / 60;
+        const panel = this.$(".panel");
+        panel.style.setProperty("--sky-now", skyColor(hour));
+        const horizon = 50 - 33 * Math.sin((hour * Math.PI) / 12);
+        panel.style.setProperty("--horizon", horizon.toFixed(2) + "%");
+        // Raise and soften the orange glow through the middle of the day.
+        const daylight = Math.max(
+          0,
+          Math.min(1, (hour - 8) / 2, (17 - hour) / 2),
+        );
+        panel.style.setProperty("--daylight", daylight);
+        panel.toggleAttribute("data-day", hour >= 6 && hour < 19);
+        // Fade out between 5 and 7 AM and back in between 6 and 8 PM.
+        this.$(".sky").style.opacity = Math.min(
+          1,
+          Math.max(0, (7 - hour) / 2, (hour - 18) / 2),
+        );
+        this.curvePanel.markNow();
+      }
+      if (demo || !this.isConnected) {
+        if (this.minuteTimer) this.stopClock();
+      } else if (!this.minuteTimer) {
+        this.minuteTimer = setTimeout(
+          () => {
+            this.minuteTimer = null;
+            this.updateClock();
+          },
+          60000 - (now.getTime() % 60000),
+        );
+      }
+    }
+
     render() {
       const hass = this._hass;
       if (!this.config || !hass || !this.device || this.$(".panel").hidden)
         return;
+      this.updateClock();
       const device = hass.devices?.[this.device];
       this.$("header h2").textContent =
         this.config.title?.trim() ||

@@ -107,6 +107,9 @@ try {
   const editor = card.getByRole("dialog", { name: "Schedule" });
   const scheduleSwitch = editor.getByRole("switch", { name: /^Schedule for / });
   await control("Right schedule").click();
+  await expect(
+    editor.getByRole("img", { name: /^Current time / }),
+  ).toBeVisible();
   await expect(scheduleSwitch).toHaveAccessibleName("Schedule for Right");
   await expect(scheduleSwitch).toBeDisabled();
   await editor.getByLabel("Early night time").fill("00:45");

@@ -478,6 +478,54 @@ test("explains a possible echo without showing a second sleeper or stale vitals"
   expect(await published(page)).toEqual([]);
 });
 
+const useHassZone = (page, zone) =>
+  page.evaluate((time_zone) => {
+    delete card.dataset.demoNow;
+    hass = { ...hass, config: { ...hass.config, time_zone } };
+    card.hass = hass;
+  }, zone);
+
+test("the bed sky follows local time before and after closing the schedule editor", async ({
+  page,
+}) => {
+  // In July, noon UTC is midnight in Auckland.
+  await page.clock.install({ time: new Date("2026-07-02T12:00:00Z") });
+  await useHassZone(page, "Pacific/Auckland");
+  const panel = page.locator("orion-sleep-card .panel");
+  const stars = panel.locator(".sky");
+  const halfDay = 12 * 60 * 60 * 1000;
+  await expect(stars).toHaveCSS("opacity", "1");
+  const midnight = await panel.evaluate(
+    (el) => getComputedStyle(el).backgroundImage,
+  );
+  await page.clock.fastForward(halfDay);
+  await expect(stars).toHaveCSS("opacity", "0");
+  await expect(panel).not.toHaveCSS("background-image", midnight);
+  const [red, green, blue] = await panel.evaluate((el) => {
+    const ctx = document.createElement("canvas").getContext("2d");
+    ctx.fillStyle = getComputedStyle(el).getPropertyValue("--sky-now");
+    ctx.fillRect(0, 0, 1, 1);
+    return Array.from(ctx.getImageData(0, 0, 1, 1).data);
+  });
+  // Midday is orange. Allow shade changes without drifting into yellow.
+  expect(red).toBeGreaterThan(green);
+  expect(green).toBeGreaterThan(blue);
+  const hue = (60 * (green - blue)) / (red - blue);
+  expect(hue).toBeGreaterThan(15);
+  expect(hue).toBeLessThan(38);
+
+  await openCurve(page);
+  await action(page, "Close schedule").click();
+  await expect(editor(page)).toBeHidden();
+  await page.clock.fastForward(halfDay);
+  await expect(stars).toHaveCSS("opacity", "1");
+  await expect(panel).toHaveCSS("background-image", midnight);
+  await useHassZone(page, "UTC");
+  await expect(stars).toHaveCSS("opacity", "0");
+  await expect(panel).not.toHaveCSS("background-image", midnight);
+  expect(await published(page)).toEqual([]);
+});
+
 const movement = (page) =>
   page
     .locator("orion-sleep-card .flow")
@@ -2314,6 +2362,7 @@ test("keeps the schedule lines unfilled while editing", async ({ page }) => {
           paths.map((path) => getComputedStyle(path).fill),
         ),
     ).toEqual(["none", "none"]);
+    await expect(nowLine(page)).toBeVisible();
   };
   await checkLines();
   await action(page, "Raise Early night temperature").click();
@@ -2322,6 +2371,86 @@ test("keeps the schedule lines unfilled while editing", async ({ page }) => {
   await checkLines();
   await action(page, "Cancel").click();
   await checkLines();
+  expect(await published(page)).toEqual([]);
+});
+
+const nowLine = (page) => editor(page).locator(".plot .now-line");
+const knot = (page, name) =>
+  editor(page).getByRole("slider", {
+    name: name + " schedule point",
+    exact: true,
+  });
+const centerX = async (element) => {
+  const { x, width } = await element.boundingBox();
+  return x + width / 2;
+};
+const expectNowBetween = async (page, from, to, fraction) => {
+  const line = nowLine(page);
+  await expect(line).toBeVisible();
+  const [start, end, now] = await Promise.all([
+    centerX(knot(page, from)),
+    centerX(knot(page, to)),
+    centerX(line),
+  ]);
+  expect(Math.abs(now - (start + (end - start) * fraction))).toBeLessThan(1);
+};
+
+test("the current-time line follows the demo clock and unsaved point spacing", async ({
+  page,
+}) => {
+  await openCurve(page);
+  const line = nowLine(page);
+  // At 11 PM Alex is 30 minutes into the 10:30 PM to 1 AM interval.
+  await expectNowBetween(page, "Bedtime", "Early night", 30 / 150);
+  const box = await line.boundingBox();
+  expect(box.height).toBeGreaterThan(box.width);
+  await timeInput(page, "Early night").fill("23:01");
+  await expectNowBetween(page, "Bedtime", "Early night", 30 / 31);
+  await action(page, "Cancel").click();
+  await expectNowBetween(page, "Bedtime", "Early night", 30 / 150);
+  await action(page, "Close schedule").click();
+  await action(page, "Next change").click();
+  await openCurve(page);
+  await expectNowBetween(page, "Early night", "Late night", 0);
+  expect(await published(page)).toEqual([]);
+});
+
+test("the current-time line follows each side past Daytime", async ({
+  page,
+}) => {
+  await page.locator("#scenario").selectOption("holds");
+  await openCurve(page, "Sam");
+  // At 1 PM only Sam has a later afternoon point.
+  await expectNowBetween(page, "Daytime", "Afternoon", 4 / 6);
+  await action(page, "Alex").click();
+  const plot = await editor(page).locator(".plot").boundingBox();
+  const now = await centerX(nowLine(page));
+  expect(now).toBeGreaterThan(await centerX(knot(page, "Daytime")));
+  expect(now).toBeLessThanOrEqual(plot.x + plot.width);
+  expect(await published(page)).toEqual([]);
+});
+
+test("the current-time line and dialog tint follow Home Assistant time without fresh telemetry", async ({
+  page,
+}) => {
+  // 11:59:30 PM in Tokyo. Opening partway through the minute must not delay the tick.
+  await page.clock.install({ time: new Date("2026-01-02T14:59:30Z") });
+  await useHassZone(page, "Asia/Tokyo");
+  await openCurve(page);
+  await timeInput(page, "Bedtime").fill("23:58");
+  await timeInput(page, "Early night").fill("00:02");
+  await expectNowBetween(page, "Bedtime", "Early night", 1 / 4);
+  await page.clock.fastForward(31_000);
+  await expectNowBetween(page, "Bedtime", "Early night", 1 / 2);
+  const dialog = editor(page);
+  const midnight = await dialog.evaluate(
+    (el) => getComputedStyle(el).backgroundImage,
+  );
+  await page.clock.fastForward(7 * 60 * 60 * 1000);
+  await expect(dialog).not.toHaveCSS("background-image", midnight);
+  await useHassZone(page, "Europe/Helsinki");
+  await expect(dialog).toHaveCSS("background-image", midnight);
+  await expectNowBetween(page, "Bedtime", "Early night", 1 / 2);
   expect(await published(page)).toEqual([]);
 });
 
