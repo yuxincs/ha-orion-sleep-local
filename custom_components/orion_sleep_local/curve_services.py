@@ -11,13 +11,12 @@ from homeassistant.exceptions import ServiceNotSupported
 from homeassistant.helpers import service
 
 from .const import DOMAIN
-from .curve import CURVE_PHASES
+from .curve import CURVE_PHASES, MAX_CURVE_POINTS
 from .switch import FollowCurve
 
 _CONTROLS = {
     "hold_curve": "hold",
     "resume_curve": "resume",
-    "skip_tonight": "skip",
 }
 
 
@@ -37,16 +36,23 @@ def _temperature(value: object) -> int | float:
 _POINT = {
     vol.Required("time"): vol.Match(r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]\Z"),
     vol.Required("temperature"): _temperature,
+    vol.Optional("name"): str,
 }
 _SAVE_SCHEMA: dict[str | vol.Marker, Any] = {
-    vol.Required("mode"): vol.In(("steps", "gradual")),
+    vol.Optional("mode"): vol.In(("steps", "gradual")),
     vol.Required("unit"): vol.In(
         (UnitOfTemperature.CELSIUS, UnitOfTemperature.FAHRENHEIT)
     ),
     vol.Required("points"): vol.All(
-        list, vol.Length(min=len(CURVE_PHASES), max=len(CURVE_PHASES)), [_POINT]
+        list, vol.Length(min=len(CURVE_PHASES), max=MAX_CURVE_POINTS), [_POINT]
     ),
     vol.Optional("expected_revision"): _revision,
+}
+
+
+_SCHEMAS = {
+    "save_curve": _SAVE_SCHEMA,
+    "hold_curve": {vol.Optional("until_cancelled", default=False): bool},
 }
 
 
@@ -55,14 +61,25 @@ async def _handle(entity: SwitchEntity, call: ServiceCall) -> None:
         raise ServiceNotSupported(call.domain, call.service, entity.entity_id)
     curves = entity.coordinator.curves
     if call.service == "save_curve":
-        curve = {key: call.data[key] for key in ("mode", "unit", "points")}
+        # Resolve the default per target. A single call can edit two sides
+        # with different saved modes, including older gradual schedules.
+        saved = curves.view(entity.side).attributes["curve"]
+        curve = {
+            "mode": call.data.get("mode", saved["mode"] if saved else "steps"),
+            "unit": call.data["unit"],
+            "points": call.data["points"],
+        }
         await curves.save(
             entity.side,
             curve,
             expected_revision=call.data.get("expected_revision"),
         )
     else:
-        await curves.control(entity.side, _CONTROLS[call.service])
+        await curves.control(
+            entity.side,
+            _CONTROLS[call.service],
+            until_cancelled=call.data.get("until_cancelled", False),
+        )
 
 
 @callback
@@ -75,6 +92,6 @@ def async_setup(hass: HomeAssistant) -> None:
             name,
             entity_domain=Platform.SWITCH,
             entity_device_classes=(SwitchDeviceClass.SWITCH,),
-            schema=_SAVE_SCHEMA if name == "save_curve" else None,
+            schema=_SCHEMAS.get(name),
             func=_handle,
         )

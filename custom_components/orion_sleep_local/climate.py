@@ -55,14 +55,17 @@ class OrionClimate(OrionEntity, ClimateEntity):
     @property
     def target_temperature(self) -> float | None:
         if status := self.coordinator.data:
-            return status.zones[self.side].target
+            return self.coordinator.temperatures.target(status, self.side)
         return None
 
     @property
-    def extra_state_attributes(self) -> dict[str, bool | None] | None:
+    def extra_state_attributes(self) -> dict[str, bool | float | str | None] | None:
         """A zone can still be enabled while shared power makes it appear off."""
         if status := self.coordinator.data:
-            return {"control_enabled": status.zones[self.side].enabled}
+            return {
+                "control_enabled": status.zones[self.side].enabled,
+                **self.coordinator.temperatures.attributes(status, self.side),
+            }
         return None
 
     @property
@@ -70,7 +73,7 @@ class OrionClimate(OrionEntity, ClimateEntity):
         if not (status := self.coordinator.data):
             return None
         enabled = status.zones[self.side].enabled
-        if enabled is False or status.system == "SYSTEM_OFF":
+        if status.is_off(self.side):
             return HVACMode.OFF
         if enabled is True and status.system in ("PENDING_ON", "SYSTEM_ON"):
             return HVACMode.HEAT_COOL
@@ -80,7 +83,7 @@ class OrionClimate(OrionEntity, ClimateEntity):
         if hvac_mode == HVACMode.OFF:
             await self.coordinator.clear(self.side)
         elif hvac_mode == HVACMode.HEAT_COOL:
-            await self.coordinator.set_targets({self.side: None})
+            await self.coordinator.set_target(self.side)
         else:
             raise ServiceValidationError(
                 translation_domain=DOMAIN, translation_key="invalid_mode"
@@ -91,4 +94,8 @@ class OrionClimate(OrionEntity, ClimateEntity):
             raise ServiceValidationError(
                 translation_domain=DOMAIN, translation_key="invalid_mode"
             )
-        await self.coordinator.set_targets({self.side: kwargs[ATTR_TEMPERATURE]})
+        target = kwargs[ATTR_TEMPERATURE]
+        if ATTR_HVAC_MODE not in kwargs:
+            await self.coordinator.adjust_temperature(self.side, target)
+        else:
+            await self.coordinator.set_target(self.side, target)

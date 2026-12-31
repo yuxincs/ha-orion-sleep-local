@@ -84,11 +84,13 @@ async def test_deadlines_through_wake(hub, curves, advance, mode, targets):
     wake = curves.view("left")
     assert wake.phase == "wake_up" and wake.attributes["status"] == "waiting"
     assert wake.next_at == BEDTIME + timedelta(minutes=5)
-    assert wake.attributes["next_temperature"] == 23
+    assert wake.attributes["next_action"] == "off"
+    assert wake.attributes["next_temperature"] is None
     assert hub.state("climate", "left").attributes["temperature"] == 23
-    # Upgraded profiles hold the same target. The phase advances without a write.
+    # The final point stops the side even when its temperature is unchanged.
     await advance(120)
-    assert hub.commands == [f"SET LEFT {t}" for t in targets]
+    assert hub.commands == [*[f"SET LEFT {t}" for t in targets], "CLEAR LEFT"]
+    assert hub.state("climate", "left").state == "off"
     daytime = curves.view("left")
     assert daytime.phase == "daytime"
     assert daytime.next_at == TOMORROW
@@ -202,24 +204,25 @@ async def test_override_ignores_ramp_until_named_phase(
     assert curves.view("left").attributes["status"] == "following"
 
 
-async def test_explicit_skip_resume_and_stop(hub, curves, advance):
+async def test_manual_shutoff_resume_and_stop(hub, curves, advance):
     await start(curves)
-    await curves.control("left", "skip")
+    await hub.call("climate", "left", "turn_off")
+    await hub.call("climate", "left", "turn_on")
     await curves.control("left", "start")
     assert curves.view("left").attributes["status"] == "skipped"
     assert curves.view("left").next_at == TOMORROW
     await advance(30)
-    assert not hub.commands
+    assert hub.commands == ["CLEAR LEFT", "SET LEFT 22"]
     await curves.control("left", "resume")
     assert curves.view("left").next_at == BEDTIME + timedelta(seconds=60)
     await curves.control("left", "stop")
     await advance(60)
-    assert hub.commands == ["SET LEFT 21"]
+    assert hub.commands == ["CLEAR LEFT", "SET LEFT 22", "SET LEFT 21"]
     assert curves.view("left").attributes["status"] == "off"
     assert curves.view("left").next_at is None
 
 
-async def test_skip_ends_at_the_exact_next_bedtime(hub, curves, advance):
+async def test_external_shutoff_ends_at_the_exact_next_bedtime(hub, curves, advance):
     # Just before wake, with tomorrow's bedtime only three minutes away.
     await start(
         curves,
@@ -227,7 +230,9 @@ async def test_skip_ends_at_the_exact_next_bedtime(hub, curves, advance):
         points=((3, 19), (4, 20), (5, 22), (1, 23), (2, 22)),
     )
     assert curves.view("left").phase == "late_night"
-    await curves.control("left", "skip")
+    hub.raw["tec"]["left"]["control_enabled"] = False
+    hub.push()
+    await hub.hass.async_block_till_done()
     assert curves.view("left").next_at == BEDTIME + timedelta(minutes=3)
     await advance(180)
     assert hub.commands == ["SET LEFT 19"]
@@ -249,35 +254,37 @@ async def test_edit_moves_hold_to_the_new_phase(hub, curves, advance):
     assert hub.commands == ["SET LEFT 20"]
 
 
-async def test_edit_across_midnight_preserves_skip(hub, curves):
+@pytest.mark.freeze_time(BEDTIME + timedelta(hours=2))
+async def test_edit_across_midnight_preserves_manual_shutoff(hub, curves):
     profile = {
         "mode": "steps",
         "unit": "°C",
         "points": [
-            {"time": time, "temperature": 20}
+            {"time": time, "temperature": 22}
             for time in ("23:45", "01:00", "04:30", "07:00", "09:00")
         ],
     }
     await curves.save("left", profile)
     await curves.control("left", "start")
-    await curves.control("left", "skip")
+    await hub.call("climate", "left", "turn_off")
     before = curves.view("left").next_at
     profile["points"][0]["time"] = "00:05"
     await curves.save("left", profile)
     assert curves.view("left").next_at == before + timedelta(minutes=20)
     assert curves.view("left").attributes["status"] == "skipped"
-    assert not hub.commands
+    assert hub.commands == ["CLEAR LEFT"]
 
 
-async def test_daytime_skip_covers_the_upcoming_night(hub, curves, advance):
+async def test_daytime_shutoff_keeps_the_upcoming_night_armed(hub, curves, advance):
     await start(
         curves, mode="steps", points=((1, 19), (2, 20), (3, 22), (-1, 23), (0, 21))
     )
     assert curves.view("left").phase == "wake_up"
-    await curves.control("left", "skip")
-    await advance(120)
-    assert curves.view("left").next_at == TOMORROW + timedelta(minutes=1)
-    assert not hub.commands
+    await hub.call("climate", "left", "turn_off")
+    assert curves.view("left").next_at == BEDTIME + timedelta(minutes=1)
+    await advance(60)
+    assert curves.view("left").phase == "bedtime"
+    assert hub.commands == ["CLEAR LEFT", "SET LEFT 19"]
 
 
 @pytest.mark.parametrize("action", ["climate", "external", "clear_both"])
@@ -410,7 +417,7 @@ async def test_queued_ramp_loses_to_newer_user_request(
     await asyncio.sleep(0)
     assert curves.view("left").next_at == BEDTIME + timedelta(seconds=30)
     user = asyncio.create_task(
-        bed.clear() if request_off else bed.set_targets({"left": 24})
+        bed.clear() if request_off else bed.set_target("left", 24)
     )
     await asyncio.sleep(0)
     hub.raw["fans"]["quiet_mode"] = True

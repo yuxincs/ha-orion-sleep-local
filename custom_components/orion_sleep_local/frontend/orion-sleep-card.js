@@ -31,10 +31,7 @@
     details: '<path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3.5"/>',
     gear: '<path d="M10.4 2h3.2l.9 2.4 2.4 1.4 2.5-.4 1.6 2.8-1.6 2v3.6l1.6 2-1.6 2.8-2.5-.4-2.4 1.4-.9 2.4h-3.2l-.9-2.4-2.4-1.4-2.5.4L3 15.8l1.6-2v-3.6L3 8.2l1.6-2.8 2.5.4 2.4-1.4Z"/><circle cx="12" cy="12" r="3.4"/>',
     up: '<path d="m5.5 15 6.5-6.5 6.5 6.5"/>',
-    stairs: '<path d="M3 18h6v-5h6V7h6"/>',
-    slope: '<path d="M3 18 9 11l5 3 7-9"/>',
-    sliders:
-      '<path d="M3 7h8m4 0h6M3 17h3m4 0h11"/><circle cx="13" cy="7" r="2.5"/><circle cx="8" cy="17" r="2.5"/>',
+    copy: '<rect x="8" y="8" width="13" height="13" rx="3"/><path d="M15.5 5V4.5A1.5 1.5 0 0 0 14 3H6a3 3 0 0 0-3 3v8a1.5 1.5 0 0 0 1.5 1.5H5"/>',
     humidity:
       '<path d="M12 2.8C10 6 5.3 10.8 5.3 15a6.7 6.7 0 0 0 13.4 0c0-4.2-4.7-9-6.7-12.2Z"/><path d="M9 15.5a3.3 3.3 0 0 0 2.7 2.7"/>',
     power: '<path d="M12 2.7v9M6.2 6.6a8.3 8.3 0 1 0 11.6 0"/>',
@@ -287,7 +284,6 @@
               ${icon("light")}<span>Hub light</span><span class="brightness"></span>${icon("next")}
             </button>
           </div>
-          <button data-action="turn_off_both">${icon("power")}<span>Turn off both sides</span></button>
         </dialog>
         <div class="error" role="alert" hidden><span></span><button data-action="dismiss" aria-label="Dismiss">${icon("close")}</button></div>
       </div>
@@ -348,7 +344,7 @@
     #humidity .icon { color:#a9c9f9; width:17px; height:17px; }
     .header-actions { display:flex; margin-right:-10px; }
     .header-actions button { border-radius:50%; }
-    [data-action=settings] .icon { width:21px; height:21px; }
+    .header-actions .icon { width:21px; height:21px; }
     [data-action=details] .icon { width:23px; height:23px; }
     [data-action=details][aria-expanded=false] .icon:last-child,
     [data-action=details][aria-expanded=true] .icon:first-child,
@@ -393,6 +389,15 @@
       header { gap:5px; }
       .vitals { gap:4px; }
     }
+    @container (max-width:335px) {
+      header:has([aria-expanded=true]) > .icon { display:none; }
+    }
+    @container (max-width:295px) {
+      header > .icon { display:none; }
+      header:has([aria-expanded=true]) { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:0 5px; }
+      #humidity { grid-column:1; justify-self:start; }
+      .header-actions { grid-column:2; grid-row:1 / 3; }
+    }
     @container (max-width:306px) {
       .adjust { grid-template-columns:1fr 1fr; justify-items:center; }
       .target { grid-row:1; grid-column:1/-1; width:100%; min-height:44px; }
@@ -403,25 +408,52 @@
     }
 
     .plans { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; padding:0 var(--gap) 14px; margin:-6px auto 0; max-width:610px; }
-    .plans button { gap:6px; padding-inline:4px; color:#d9dff4; background:#a9b4ff0b; font-size:13px; min-width:0; }
-    .plans button:last-child { grid-column:2; }
-    .plans span, .night .sides span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
-    .plans .icon { width:13px; height:13px; color:var(--muted); margin-left:-6px; }
-    .plans .mini { color:var(--accent); width:38px; height:20px; flex:none; }
-    .plans button:is([data-status=unconfigured],[data-status=off],[data-status=paused]) .mini {color:var(--muted);}
-    .plans button[data-status=hold],.plans button[data-status=paused] { background:#c7b9ff14; }
-    .plans button:is([data-status=hold],[data-status=skipped],[data-status=scheduled],[data-status=reconnecting]) .mini { display:none; }
+    .plan { display:flex; background:#a9b4ff0b; border-radius:14px; }
+    .plan:last-child { grid-column:2; }
+    .plan button { min-width:0; flex:1; padding-inline:5px; color:#d9dff4; font-size:13px; line-height:1.2; text-wrap:balance; overflow-wrap:anywhere; }
+    .plan [data-plan] .icon { width:13px; height:13px; color:var(--muted); margin-left:-6px; }
+    .plan .mini { color:var(--accent); width:clamp(20px,20cqi - 54px,38px); height:20px; flex:none; }
+    .plan:is([data-status=unconfigured],[data-status=off],[data-status=paused]) .mini {color:var(--muted);}
+    .plan[data-status=paused] { background:#c7b9ff14; }
+    .plan:is([data-status=skipped],[data-status=scheduled],[data-status=reconnecting]) .mini { display:none; }
+
+    /* During a hold the graph, duration and resume action stay separate. */
+    .plan[data-status=hold] { background:#a7acff17; }
+    .plan[data-status=hold] [data-plan] { position:relative; isolation:isolate; flex:0 0 44px; padding:0 4px; }
+    .plan[data-status=hold] [data-plan]::before {
+      content:""; position:absolute; z-index:-1; inset:4px 3px 4px 4px; border-radius:11px;
+      background:color-mix(in srgb,var(--accent) 12%,transparent);
+      box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 9%,transparent);
+    }
+    @media (hover:hover) {
+      .plan[data-status=hold] [data-plan]:hover::before { background:color-mix(in srgb,var(--accent) 20%,transparent); }
+    }
+    .plan[data-status=hold] [data-plan] :where(span,.icon) { display:none; }
+    .plan[data-status=hold] .mini { display:block; width:26px; height:16px; }
+    .plan :is([data-duration],[data-resume]) { color:#e0ddff; font-weight:500; border-radius:14px; }
+    .plan [data-duration] { padding:4px 0; min-width:44px; letter-spacing:-.1px; overflow-wrap:normal; }
+    .plan [data-duration]:not([hidden]) + [data-resume] { flex:0 0 44px; }
+    .plan [data-resume] span:empty { display:none; }
+    .plan [data-resume] .icon { width:23px; height:23px; padding:4px; border-radius:50%; background:#b6bbfe1c; color:#d9d9fa; }
+    .plan :is([data-duration],[data-resume]):disabled { opacity:.5; }
+    .night .sides span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
     @container (max-width:424px) {
       .plans { padding-inline:12px; }
-      .plans .mini {width:31px;}
-      .plans .icon {display:none;}
+      .plan [data-plan] .icon {display:none;}
     }
-    @container (max-width:365px) {
-      .plans {padding-inline:9px;gap:4px;}
-      .plans button {gap:5px;font-size:12px;}
-      .plans .mini {width:23px;}
+    @container (max-width:389px) {
+      .plans {padding-inline:9px;gap:6px;}
+      .plan button {gap:5px;font-size:12px;}
     }
-    @container (max-width:332px) { .plans .mini {display:none;} }
+    @container (max-width:357px) { .plans {gap:4px;} }
+    @container (max-width:332px) { .plan .mini {display:none;} }
+    /* Two columns need room for three 44px controls each, plus padding. */
+    @container (max-width:289px) {
+      .plan[data-status=hold] { display:grid; grid-template-columns:1fr 44px; }
+      .plan[data-status=hold] [data-plan], .plan [data-duration][hidden] + [data-resume] { grid-column:1 / -1; }
+      .plan[data-status=hold] [data-plan] span { display:inline; }
+      .plan [data-duration] { padding-left:6px; }
+    }
     .night,.bed-settings {
       --muted:#afb6cb; --soft:#bbc6ff12; --ink:#f4f5ff;
       color-scheme:dark; color:var(--ink);
@@ -432,7 +464,7 @@
       scrollbar-width:thin; container-type:inline-size;
     }
     .night::backdrop,.bed-settings::backdrop { background:#040712b8; backdrop-filter:blur(6px); }
-    .night .night-top, .settings-top, .follow-line, .curve-options {display:flex;align-items:center;justify-content:space-between;gap:12px;}
+    .night .night-top, .settings-top, .schedule-heading, .curve-options {display:flex;align-items:center;justify-content:space-between;gap:12px;}
     dialog h2 {font-size:20px;outline:none;letter-spacing:-.025em;margin:0;font-weight:530;}
     .bed-settings { width:min(348px,100vw - 24px); max-height:calc(100dvh - 24px); margin:auto; padding:12px 16px 16px; }
     .settings-top { margin:0 0 8px 6px; }
@@ -448,8 +480,7 @@
       .settings-list button:not([hidden]) + button::before { left:36px; }
     }
     [data-action=hub_light][data-lit=true] .icon:first-child { color:#ffdb99; fill:#ffcf7229; }
-    [data-action=hub_light] .icon:last-child { width:16px; height:16px; color:var(--muted); margin-left:-6px; }
-    [data-action=turn_off_both] { width:100%; margin-top:10px; min-height:48px; gap:9px; background:#ff927510; color:#ffbca9; border-radius:15px; }
+    .settings-list .icon:last-child { width:16px; height:16px; color:var(--muted); margin-left:-6px; }
     .bed-settings button:disabled { opacity:.48; }
     .bed-settings :is(.notice,.error) { margin:0 0 10px; }
     .bed-settings .error { margin:10px 0 0; }
@@ -458,29 +489,48 @@
       width:min(426px,100vw - 16px); max-height:calc(100dvh - var(--top) - 9px);
       margin:var(--top) auto auto; padding:15px 20px 18px;
     }
+    .night[data-extended] { --top:max(9px,50dvh - 414px); }
+    .night:has(.custom-name) .point {min-height:49px;}
     .night h2 .scale {font-size:14px;color:var(--muted);font-weight:400;letter-spacing:0;margin-left:4px;}
     .night button {flex-shrink:0;min-height:42px;}
     .night button:disabled {cursor:default;opacity:.44;}
-    .close-night,.settings {width:44px;border-radius:50%;margin-right:-6px;color:#c2c9df;}
-    .night .segment {display:flex; align-items:center; padding:3px; background:#070b1877; border-radius:16px; min-width:0; }
-    .night .segment button {flex:1 1 0;min-width:0;min-height:38px; font-weight:480; color:#b5bcd1; }
-    .night .segment button[aria-pressed=true] {background:#373f5b;color:#fff;box-shadow:0 2px 5px #08091840;}
-    .night .sides { margin:11px 0 6px; }
+    .close-night {width:44px;border-radius:50%;margin-right:-6px;color:#c2c9df;}
+    .night .segment {position:relative; display:flex; align-items:center; padding:3px; background:#070b1877; border-radius:16px; min-width:0; }
+    .night .segment::before {content:"";position:absolute;inset:3px auto 3px 3px;width:calc(50% - 3px);border-radius:12px;background:#373f5b;box-shadow:0 2px 5px #08091840;pointer-events:none;}
+    .night .segment:has(> button:last-child[aria-pressed=true])::before {transform:translateX(100%);}
+    .night .segment:has(> button[aria-pressed=true]:disabled)::before {opacity:.44;}
+    .night .segment button {position:relative;flex:1 1 0;min-width:0;min-height:38px; font-weight:480; color:#b5bcd1; }
+    .night .segment button[aria-pressed=true] {color:#fff;}
+    .night .sides { flex:1; }
+    .schedule-heading {margin:14px 0 2px;}
+    .schedule-heading .follow {min-height:44px;}
     .night .sides button { padding-inline:12px; }
+    .night .chart { overflow-x:auto; overflow-y:hidden; overscroll-behavior-x:contain; scrollbar-width:thin; }
     .night .plot { position:relative; margin:10px 0 6px; height:clamp(103px,16dvh,139px); user-select:none; -webkit-user-select:none; }
     .plot svg { display:block; width:100%; height:100%; overflow:visible; }
-    .knot { position:absolute; transform:translate(-50%,-50%); width:44px; height:44px; display:grid; place-items:center; color:var(--dot); touch-action:none; cursor:ns-resize; border-radius:50%; }
+    .knot { position:absolute; transform:translate(-50%,-50%); width:44px; height:44px; display:grid; place-items:center; color:var(--power,var(--dot)); touch-action:pan-x; cursor:ns-resize; border-radius:50%; }
     .knot::after { content:""; width:10px; height:10px; border-radius:50%; background:#182034; border:2px solid currentColor; box-shadow:0 0 0 5px #ffffff08; }
     .knot[aria-current=time]::after { background:currentColor; box-shadow:0 0 0 6px color-mix(in srgb,currentColor 16%,transparent); }
-    .point[aria-current=time] strong,.point[data-highlight] strong,.point:focus-within strong {color:var(--dot);font-weight:550;}
+    .point:is([aria-current=time],[data-highlight],:focus-within) :is(strong,[type=text]) {color:var(--power,var(--dot));font-weight:550;}
+    .night [data-phase=bedtime] {--power:#c7adff;}
+    .night [data-phase=daytime] {--power:#ffd27d;}
     .knot[data-highlight]::after { box-shadow:0 0 0 7px color-mix(in srgb,currentColor 24%,transparent); }
     .knot:is(:focus-visible,:hover,[data-dragging]) { outline:none; z-index:3; }
     .knot:is(:focus-visible,:hover,[data-dragging])::after { background:currentColor;box-shadow:0 0 0 6px #ffffff19; }
-    .knot span {position:absolute; font-size:14px; font-weight:550; bottom:calc(50% + 11px); line-height:1.1; text-shadow:0 1px 6px #161824; pointer-events:none;}
+    .knot span {position:absolute; font-size:14px; font-weight:550; bottom:calc(50% + 11px); line-height:1.1; text-shadow:0 0 2px #161824,0 0 3px #161824,0 0 4px #161824; pointer-events:none;}
     .knot[data-below] span {top:calc(50% + 11px); bottom:auto;}
-    .point {display:grid; grid-template-columns:minmax(0,1fr) minmax(92px,1fr) minmax(130px,1.35fr); gap:6px; min-height:53px; align-items:center; border-top:1px solid var(--rule);}
+    .point {display:grid; grid-template-columns:minmax(0,1fr) 96px 130px; gap:5px; min-height:53px; align-items:center; border-top:1px solid var(--rule);}
     .point strong {font-weight:450; font-size:14px;}
-    .point small {display:block; color:var(--muted); font-size:11px; letter-spacing:-.02em; line-height:1.2; margin-top:2px;}
+    .point-name {display:flex; flex-wrap:wrap; align-items:center; gap:2px 7px; white-space:nowrap; color:var(--power,inherit);}
+    .point-name small {flex-basis:100%; white-space:normal; color:var(--muted); font-size:11px; letter-spacing:-.02em; line-height:1.15;}
+    .power-key {display:flex; align-items:center; gap:3px; font-size:12px; font-weight:550;}
+    .power-key .icon {width:13px; height:13px; stroke-width:2;}
+    .custom-name {display:flex; align-items:center; min-width:0;}
+    .point .remove-point {width:30px; margin-right:-3px; color:var(--muted);}
+    .remove-point .icon {width:16px; height:16px;}
+    .point .remove-point:hover {color:#ffac9d;}
+    .point input[type=text] {min-width:0; width:100%; height:42px; font-size:13px; background:var(--soft); text-overflow:ellipsis; padding:0 5px;}
+    .point input[type=text]:focus {text-overflow:clip;}
     .night input {font:inherit; font-variant-numeric:inherit; color:inherit; box-sizing:border-box; background:none; border:0; border-radius:9px; letter-spacing:-.015em; }
     .night input:focus-visible {outline:2px solid #a8bcff; outline-offset:-2px;}
     .point input[type=time] {font-size:14px; min-width:0; max-width:100%; width:100%; text-align:center; min-height:42px; padding:0 2px; background:var(--soft); color:#dce0f2; cursor:pointer; }
@@ -494,32 +544,28 @@
     .degrees input {min-width:0; width:100%; padding:0 7px 0 0; height:42px; text-align:center; appearance:textfield; -moz-appearance:textfield; }
     .degrees input::-webkit-inner-spin-button,.degrees input::-webkit-outer-spin-button { appearance:none; margin:0;}
     .degrees label span { position:absolute; left:calc(50% + var(--width) - 3px); pointer-events:none; }
-    .curve-options {margin:9px 0 13px;gap:10px;}
-    .curve-options .segment {flex:1;font-size:14px;}
-    .curve-options .segment .icon {width:17px; height:17px;}
-    .night .settings { margin-right:0; background:var(--soft); border-radius:14px;}
-    .night .settings[aria-expanded=true] {background:#373f5b; color:white;}
-    .night .settings .icon {width:20px;height:20px;}
-    .night:has(.settings[aria-expanded=true]) {--top:max(9px,50dvh - 401px); padding-block:10px;}
-    .night:has(.settings[aria-expanded=true]) .plot {height:clamp(90px,13dvh,111px);}
-    .night:has(.settings[aria-expanded=true]) .point {min-height:46px;}
-    .night:has(.settings[aria-expanded=true]) .curve-run {padding-top:7px;}
-    #curve-settings { font-size:14px; padding:2px 0 4px; }
-    .adjust-all { display:flex; align-items:center; justify-content:space-between; margin-bottom:7px; }
-    .adjust-all div {display:flex;gap:6px;}
-    .adjust-all button {width:76px; font-size:13px; background:var(--soft);}
-    @container (max-width:320px) { .adjust-all button {width:64px;} .adjust-all {font-size:13px;} }
-    .night .when {margin:4px 0 0;font-size:13px;line-height:1.4; color:var(--muted);}
-    #curve-settings .copy {max-width:100%; color:#c0cbff; padding-inline:6px; overflow-wrap:anywhere;}
-    .curve-save,.curve-run,.discard {border-top:1px solid var(--rule);padding-top:14px;}
-    .curve-run b {font-size:15px; font-weight:500;}
+    .curve-options {margin:9px 0 13px;gap:8px;}
+    .night .curve-options button {flex:1;min-width:0;min-height:44px;padding-inline:9px;background:var(--soft);border-radius:14px;color:#d7ddff;font-size:14px;gap:5px;}
+    .night .curve-options .copy {flex:1.22;}
+    .night .copy span {white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+    .curve-options .icon {width:17px;height:17px;}
+    .legacy-timing {display:flex;align-items:center;justify-content:space-between;gap:8px;color:var(--muted);font-size:13px;}
+    .legacy-timing button {color:#c5cfff;padding-inline:8px;font-weight:520;}
+    .night .when {margin-top:2px;font-size:13px;line-height:1.4;color:var(--muted);overflow-wrap:anywhere;}
+    .night .when[data-error] {color:#ffc1ab;}
+    .curve-save,.curve-actions,.discard {border-top:1px solid var(--rule);padding-top:12px;}
     .follow {width:54px;position:relative;border-radius:22px;}
     .follow::before {content:"";position:absolute;inset:6px 1px;border-radius:inherit;background:#40475e;}
-    .follow::after {content:"";position:absolute;width:22px;height:22px;border-radius:50%;background:#f4f5ff;left:5px;}
+    .follow::after {content:"";position:absolute;width:22px;height:22px;border-radius:50%;background:#f4f5ff;left:5px;box-shadow:0 1px 3px #06091638;}
     [aria-checked=true] .follow::before,.follow[aria-checked=true]::before {background:#b5c4ff;}
-    [aria-checked=true] .follow::after,.follow[aria-checked=true]::after {left:27px;background:#202640;}
+    [aria-checked=true] .follow::after,.follow[aria-checked=true]::after {transform:translateX(100%);background:#202640;}
+    @media (prefers-reduced-motion:no-preference) {
+      .night,.bed-settings {--switch-slide:230ms cubic-bezier(.32,.16,.22,1);}
+      .night .segment::before {transition:transform var(--switch-slide), opacity .18s;}
+      .follow::before,.plan {transition:background-color .18s;}
+      .follow::after {transition:transform var(--switch-slide), background-color .1s ease .04s;}
+    }
     .curve-actions,.curve-save,.discard {display:flex;gap:8px;}
-    .curve-actions:has(button:not([hidden])) {margin-top:10px;}
     .curve-actions button,.curve-save button,.discard button,.conflict button { flex:1; font-size:14px; background:var(--soft);color:#d8ddfa; }
     .night .save { flex:1.4; font-weight:560; background:#c5cfff;color:#13192d;}
     .night .save:enabled:hover {background:#dae1ff;}
@@ -532,23 +578,33 @@
       .night .point { grid-template-columns:minmax(0,1fr) 90px 126px; gap:3px; }
       .night .degrees { grid-template-columns:36px minmax(0,1fr) 36px; }
       .point strong {font-size:13px;}
+      .point-name small {font-size:10.5px;}
+      .night .curve-options {gap:6px;}
+      .night .curve-options button {font-size:13px; padding-inline:6px;}
       .point input[type=time] {font-size:13px;}
     }
-    @container (max-width:295px) {
-      .night .point { grid-template-columns:minmax(0,1fr) 80px 119px; gap:2px; }
+    @container (max-width:326px) {
+      .point-name {column-gap:5px;}
+      .power-key .icon {display:none;}
+      .point[data-phase=custom] {padding-block:5px;}
+      .point .custom-name {grid-column:1/-1;}
+      .point[data-phase=custom] .point-time {grid-column:1/3;}
+    }
+    @container (max-width:312px) {
+      .night .point { grid-template-columns:minmax(0,1fr) 80px 115px; gap:2px; }
       .point strong {font-size:12px;}
+      .point-name small {font-size:10px;}
       .point input[type=time] {font-size:12px;}
       .night .degrees {grid-template-columns:33px minmax(0,1fr) 33px;}
       .night .segment button {font-size:13px;}
     }
-    @media (max-width:365px) { .night {padding-inline:12px;} }
-    @media (max-height:690px) { .night {padding-top:6px; padding-bottom:10px;} .night .sides {margin-top:3px;} .night .plot {margin-top:4px;} .night .point {min-height:46px;} }
+    @media (max-width:395px) { .night {padding-inline:12px;} }
+    @media (max-width:330px) { .night {padding-inline:8px;} }
+    @media (max-height:690px) { .night {padding-top:6px; padding-bottom:10px;} .schedule-heading {margin-top:8px;} .night .point {min-height:46px;} }
     @media (max-height:645px) {
-      .night .plot {height:88px; margin:4px 0;}
-      .night .sides {margin:0;}
+      .night .plot {height:88px; margin:9px 0 4px;}
       .night .curve-options {margin:4px 0 6px;}
-      .night .curve-run {padding-top:6px;}
-      .night .curve-actions:has(button:not([hidden])) {margin-top:4px;}
+      .night .curve-actions,.night .curve-save {padding-top:6px;}
     }
   `;
 
@@ -573,14 +629,18 @@
     "wake_up",
     "daytime",
   ];
-  const DAYTIME = 4;
+  const MAX_POINTS = 24;
+  const customPoint = (point) => Object.hasOwn(point, "name");
+  const daytimeIndex = (points) => points.findLastIndex((p) => !customPoint(p));
+  const validName = (name) =>
+    typeof name === "string" &&
+    !/[\p{Cc}\p{Cs}\u2028\u2029]/u.test(name) &&
+    [...name.trim()].length <= 32;
+  const elapsed = (time, bedtime) =>
+    (minutes(time) - minutes(bedtime) + 1440) % 1440;
   const TIME = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
   const minutes = (time) =>
     Number(time.slice(0, 2)) * 60 + Number(time.slice(3));
-  const clockTime = (t) =>
-    String(Math.floor(t / 60)).padStart(2, "0") +
-    ":" +
-    String(t % 60).padStart(2, "0");
   const limitsFor = (unit) => (unit === "°F" ? [50, 113] : [10, 45]);
   const validTemperature = (value, unit) => {
     const [min, max] = limitsFor(unit);
@@ -607,10 +667,12 @@
       !["steps", "gradual"].includes(curve.mode) ||
       !["°C", "°F"].includes(curve.unit) ||
       !Array.isArray(curve.points) ||
-      curve.points.length !== PHASES.length
+      curve.points.length < PHASES.length ||
+      curve.points.length > MAX_POINTS
     )
       return false;
-    let last = -1;
+    let last = -1,
+      fixed = 0;
     for (const point of curve.points) {
       if (
         !point ||
@@ -619,21 +681,84 @@
         !validTemperature(point.temperature, curve.unit)
       )
         return false;
-      const offset =
-        (minutes(point.time) - minutes(curve.points[0].time) + 1440) % 1440;
+      if (customPoint(point)) {
+        if (!fixed || !validName(point.name)) return false;
+      } else fixed++;
+      const offset = elapsed(point.time, curve.points[0].time);
       if (offset <= last) return false;
       last = offset;
     }
-    return true;
+    return fixed === PHASES.length;
+  }
+
+  function orderedPoints(points) {
+    if (
+      points.length === PHASES.length ||
+      points.some((p) => !TIME.test(p.time))
+    )
+      return points;
+    // Only the built-in rows define the order of the five phases.
+    // Custom points can cross any of them, including Daytime.
+    const offset = (p) => elapsed(p.time, points[0].time);
+    const fixed = points.filter((p) => !customPoint(p));
+    if (fixed.some((p, i) => i > 0 && offset(p) <= offset(fixed[i - 1])))
+      return points;
+    return [...points].sort((a, b) => offset(a) - offset(b));
+  }
+
+  function pointName(points) {
+    const taken = new Set(points.map((p) => p.name?.trim()));
+    let index = 1;
+    while (taken.has("Point " + index)) index++;
+    return "Point " + index;
+  }
+
+  function suggestPoint(curve) {
+    const { points, mode } = curve;
+    if (points.length >= MAX_POINTS) return null;
+    // Prefer the widest gap overnight. Even a minute-by-minute night
+    // leaves room for extra points between Daytime and the next Bedtime.
+    const daytime = daytimeIndex(points);
+    let gap = 1,
+      index;
+    for (let i = 1; i <= points.length; i++) {
+      if (i === daytime + 1 && index) break;
+      const duration = elapsed(
+        points[i % points.length].time,
+        points[i - 1].time,
+      );
+      if (duration > gap) {
+        gap = duration;
+        index = i;
+      }
+    }
+    if (!index) return null;
+    const before = points[index - 1],
+      after = points[index];
+    const offset = Math.floor(gap / 2);
+    const start = (minutes(before.time) + offset) % 1440;
+    const time = [Math.floor(start / 60), start % 60]
+      .map((n) => String(n).padStart(2, "0"))
+      .join(":");
+    // Never interpolate to the temperature saved for the next start.
+    const temperature =
+      mode === "gradual" && index < daytime
+        ? Math.round(
+            before.temperature +
+              ((after.temperature - before.temperature) * offset) / gap,
+          )
+        : before.temperature;
+    return { index, point: { time, temperature, name: pointName(points) } };
   }
 
   function profileFor(curve, unit) {
     return {
       mode: curve.mode,
       unit,
-      points: curve.points.map(({ time, temperature }) => ({
+      points: curve.points.map(({ time, temperature, name }) => ({
         time,
         temperature: converted(temperature, curve.unit, unit),
+        ...(name === undefined ? {} : { name }),
       })),
     };
   }
@@ -660,9 +785,9 @@
   // X uses elapsed wall time across midnight. Reuse the same path for the miniature.
   function geometry(curve, scale) {
     const points = curve.points;
-    const offsets = points.map(
-      (p) => (minutes(p.time) - minutes(points[0].time) + 1440) % 1440,
-    );
+    const offsets = points.map((p) => elapsed(p.time, points[0].time));
+    // Longer profiles scroll sideways so every point remains draggable.
+    const width = Math.max(352, 52 + (points.length - 1) * 60);
     const temps = points.map((p) => p.temperature);
     const peak = Math.max(...temps),
       low = Math.min(...temps);
@@ -670,7 +795,7 @@
       scale?.range ?? Math.max(peak - low, curve.unit === "°F" ? 6 : 3);
     const center = scale?.center ?? (peak + low) / 2;
     const positions = points.map((p, i) => ({
-      x: Math.round(26 + (offsets[i] * 300) / offsets.at(-1)),
+      x: Math.round(26 + (offsets[i] * (width - 52)) / offsets.at(-1)),
       y: Math.max(
         13,
         Math.min(101, Math.round(57 - (54 * (p.temperature - center)) / range)),
@@ -687,8 +812,9 @@
         ),
       );
     }
+    const cutoff = daytimeIndex(points);
     const night = positions
-      .slice(0, DAYTIME)
+      .slice(0, cutoff)
       .map(({ x, y }, i) =>
         i === 0
           ? `M${x} ${y}`
@@ -697,87 +823,109 @@
             : `H${x}V${y}`,
       )
       .join(" ");
-    // Daytime can move earlier when the bed empties. It is always a step.
-    const wake = positions[DAYTIME - 1],
-      daytime = positions[DAYTIME];
+    // Only the step into Daytime is conditional. Later points change the
+    // target at their exact times, even when the night uses Gradual.
+    const last = positions[cutoff - 1],
+      daytime = positions[cutoff];
     const step = `H${daytime.x}V${daytime.y}`;
-    const conditional = `M${wake.x} ${wake.y}${step}`;
-    return { positions, path: night + step, night, conditional, range, center };
+    const later = positions
+      .slice(cutoff + 1)
+      .map(({ x, y }) => `H${x}V${y}`)
+      .join("");
+    return {
+      width,
+      positions,
+      cutoff,
+      path: night + step + later,
+      solid: later ? night + ` M${daytime.x} ${daytime.y}` + later : night,
+      conditional: `M${last.x} ${last.y}${step}`,
+      range,
+      center,
+    };
+  }
+
+  // Only built-in labels and static icons go into markup. User names are
+  // assigned as input values, titles and accessible names in bindRow().
+  function pointMarkup(phase) {
+    const daytime = phase === "daytime";
+    const power = phase === "bedtime" ? "On" : daytime ? "Off" : "";
+    return `<div class="point" data-phase="${phase}">
+      ${
+        phase === "custom"
+          ? `<div class="custom-name">
+            <input type="text" autocomplete="off" spellcheck="false" dir="auto">
+            <button class="remove-point">${icon("close")}</button>
+          </div>`
+          : `<div class="point-name"><strong>${PHASES[PHASE_IDS.indexOf(phase)]}</strong>
+            ${power ? `<span class="power-key">${icon("power")}${power}</span>` : ""}
+            ${daytime ? "<small>When empty or&nbsp;by</small>" : ""}
+          </div>`
+      }
+      <input class="point-time" type="time" ${daytime ? 'aria-description="Turns off when the whole bed is empty after Wake-up, or by this time, whichever comes first."' : ""} required>
+      <div class="degrees">
+        <button>${icon("minus")}</button>
+        <label><input type="number" inputmode="numeric" required ${daytime ? 'aria-description="Saved for the next start when this side turns off."' : ""}><span>°</span></label>
+        <button>${icon("plus")}</button>
+      </div>
+    </div>`;
   }
 
   const nightMarkup = `
     <div class="plans" hidden>
       ${SIDES.map(
-        (side) => `<button data-plan="${side}" aria-haspopup="dialog">
-        <svg class="mini" viewBox="0 13 352 90" aria-hidden="true" preserveAspectRatio="none"><path fill="none" stroke="currentColor" stroke-width="1.8" vector-effect="non-scaling-stroke" stroke-linejoin="round" stroke-linecap="round"/></svg>
-        <span></span>${icon("next")}</button>`,
+        (side) => `<div class="plan">
+          <button data-plan="${side}" aria-haspopup="dialog" aria-controls="schedule-editor">
+            <svg class="mini" viewBox="0 13 352 90" aria-hidden="true" preserveAspectRatio="none"><path fill="none" stroke="currentColor" stroke-width="1.8" vector-effect="non-scaling-stroke" stroke-linejoin="round" stroke-linecap="round"/></svg>
+            <span></span>${icon("next")}
+          </button>
+          <button data-duration="${side}" aria-pressed="false" hidden><span class="until"></span></button>
+          <button data-resume="${side}" hidden><span></span>${icon("close")}</button>
+        </div>`,
       ).join("")}
     </div>
-    <dialog class="night" aria-labelledby="curve-title">
+    <dialog id="schedule-editor" class="night" aria-labelledby="curve-title">
       <div class="night-top">
-        <h2 id="curve-title" tabindex="-1" autofocus>Temperature curve <span class="scale" aria-hidden="true"></span></h2>
-        <button class="close-night" aria-label="Close curve editor">${icon("close")}</button>
+        <div class="sides segment" role="group" aria-label="Side">
+          ${SIDES.map((side) => `<button data-choose="${side}"><span></span></button>`).join("")}
+        </div>
+        <button class="close-night" aria-label="Close schedule">${icon("close")}</button>
       </div>
-      <div class="sides segment" role="group" aria-label="Side">
-        ${SIDES.map((side) => `<button data-choose="${side}"><span></span></button>`).join("")}
+      <div class="schedule-heading">
+        <div>
+          <h2 id="curve-title" tabindex="-1" autofocus>Schedule <span class="scale" aria-hidden="true"></span></h2>
+          <div class="when" id="schedule-timing" aria-live="polite"></div>
+        </div>
+        <button class="follow" role="switch" aria-describedby="schedule-timing" aria-checked="false"></button>
       </div>
-      <div class="plot">
+      <div class="chart"><div class="plot">
         <svg viewBox="0 0 352 114" preserveAspectRatio="none" aria-hidden="true">
           <defs>
             <linearGradient id="line" x1="0" x2="0" y1="0" y2="1">
               <stop stop-color="#ffb698"/><stop offset=".47" stop-color="#c4c4ff"/><stop offset="1" stop-color="#83caff"/>
             </linearGradient>
-            <linearGradient id="shade" x1="0" x2="0" y1="0" y2="1">
-              <stop stop-color="#cfb8ff" stop-opacity=".22"/><stop offset="1" stop-color="#84bdff" stop-opacity=".02"/>
-            </linearGradient>
           </defs>
-          <path class="under" fill="url(#shade)"/>
           <path class="line" stroke="url(#line)" fill="none" stroke-linejoin="round" vector-effect="non-scaling-stroke" stroke-width="2.3"/>
           <path class="daytime-line" stroke="#bcc7ff" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="3 5" vector-effect="non-scaling-stroke"/>
         </svg>
-        ${PHASES.map((name) => `<div class="knot" role="slider" aria-orientation="vertical" tabindex="0" aria-label="${name} curve point"><span></span></div>`).join("")}
-      </div>
-      <div class="points">
-        ${PHASES.map(
-          (name, i) => `<div class="point">
-          <div><strong>${name}</strong>${i === DAYTIME ? "<small>When empty or&nbsp;by</small>" : ""}</div>
-          <input type="time" aria-label="${name} time" ${i === DAYTIME ? 'aria-description="When the whole bed is empty after Wake-up, or by this time, whichever comes first."' : ""} required>
-          <div class="degrees">
-            <button aria-label="Lower ${name} temperature">${icon("minus")}</button>
-            <label><input type="number" inputmode="numeric" required aria-label="${name} temperature"><span>°</span></label>
-            <button aria-label="Raise ${name} temperature">${icon("plus")}</button>
-          </div>
-        </div>`,
-        ).join("")}
-      </div>
+        <div class="knots"></div>
+      </div></div>
+      <div class="points"></div>
       <div class="curve-options">
-        <div class="segment" role="group" aria-label="Curve shape">
-          <button data-shape="steps">${icon("stairs")}Steps</button>
-          <button data-shape="gradual">${icon("slope")}Gradual</button>
-        </div>
-        <button class="settings" aria-expanded="false" aria-controls="curve-settings" aria-label="Curve options">${icon("sliders")}</button>
+        <button class="add-point">${icon("plus")}Add point</button>
+        <button class="copy" hidden>${icon("copy")}<span></span></button>
       </div>
-      <div id="curve-settings" hidden>
-        <div class="adjust-all">All times<div><button data-shift="-15" aria-label="15 minutes earlier">−15 min</button><button data-shift="15" aria-label="15 minutes later">+15 min</button></div></div>
-        <div class="adjust-all">All temperatures<div><button data-temp="-1" aria-label="Cooler all night"></button><button data-temp="1" aria-label="Warmer all night"></button></div></div>
-        <button class="copy" hidden></button>
+      <div class="legacy-timing" hidden>
+        <span>Temperature changes between points</span>
+        <button class="point-times">Use point times</button>
       </div>
       <div class="curve-message" aria-live="polite" hidden></div>
-      <div class="conflict" hidden><button>Load saved curve</button></div>
+      <div class="conflict" hidden><button>Load saved schedule</button></div>
       <div class="curve-save" hidden>
-        <button class="cancel">Cancel</button><button class="save">Save curve</button>
+        <button class="cancel">Cancel</button><button class="save">Save</button>
       </div>
-      <div class="curve-run" hidden>
-        <div class="follow-line">
-          <div><b>Follow curve</b><div class="when" id="curve-timing"></div></div>
-          <button role="switch" aria-label="Follow curve" aria-describedby="curve-timing" aria-checked="false" class="follow"></button>
-        </div>
-        <div class="curve-actions">
-          <button class="apply-now" hidden></button>
-          <button data-run="hold_curve">Hold</button>
-          <button data-run="resume_curve">Resume</button>
-          <button data-run="skip_tonight">Skip tonight</button>
-        </div>
+      <div class="curve-actions" hidden>
+        <button class="apply-now" hidden></button>
+        <button class="resume" hidden>Resume</button>
       </div>
       <div class="discard" hidden><p>Discard unsaved changes?</p><button class="keep">Keep editing</button><button class="discard-yes">Discard</button></div>
     </dialog>`;
@@ -789,12 +937,38 @@
       this.bar = card.$(".plans");
       this.dialog = card.$(".night");
       this.$ = (s) => this.dialog.querySelector(s);
-      this.rows = [...this.dialog.querySelectorAll(".point")];
-      this.knots = [...this.dialog.querySelectorAll(".knot")];
+      this.controls = new Map();
       this.session = 0;
       for (const side of SIDES) {
-        this.bar.querySelector("[data-plan=" + side + "]").onclick = () =>
+        const shortcut = this.bar.querySelector("[data-plan=" + side + "]");
+        shortcut.onclick = () => {
+          shortcut.focus({ preventScroll: true });
           this.open(side);
+        };
+        const duration = this.bar.querySelector("[data-duration=" + side + "]");
+        const resume = this.bar.querySelector("[data-resume=" + side + "]");
+        const changeHold = ({ currentTarget }) => {
+          if (
+            currentTarget.hidden ||
+            currentTarget.disabled ||
+            !this.available(side) ||
+            this.data(side).status !== "hold" ||
+            this.card.preview ||
+            !this.card.isConnected ||
+            this.dialog.open
+          )
+            return;
+          const toggle = currentTarget === duration;
+          this.card.send(
+            side + "_follow_curve",
+            toggle ? "hold_curve" : "resume_curve",
+            toggle
+              ? { until_cancelled: !this.data(side).hold_until_cancelled }
+              : {},
+            { domain: PLATFORM },
+          );
+        };
+        duration.onclick = resume.onclick = changeHold;
         this.$("[data-choose=" + side + "]").onclick = () => {
           if (side !== this.side) this.leave(() => this.open(side));
         };
@@ -817,68 +991,118 @@
         else this.close();
       };
       this.$(".conflict button").onclick = () => this.open(this.side);
-      this.$(".settings").onclick = () =>
-        this.settings(this.$("#curve-settings").hidden);
-      for (const btn of this.dialog.querySelectorAll(
-        "[data-shift],[data-temp]",
-      )) {
-        btn.onclick = () => {
-          for (const p of this.draft.points) {
-            if (btn.dataset.shift) {
-              const t =
-                (minutes(p.time) + Number(btn.dataset.shift) + 1440) % 1440;
-              p.time = clockTime(t);
-            } else p.temperature += Number(btn.dataset.temp);
-          }
-          this.populate();
-          this.edit();
-        };
-      }
       this.$(".copy").onclick = () => {
         const profile = this.data(this.other).curve;
         if (!validCurve(profile)) return;
-        this.draft = profileFor(profile, this.draft.unit);
-        this.populate();
-        this.settings(false);
-        this.edit();
+        // Copy points only. Older schedules keep their own timing.
+        const draft = profileFor(profile, this.draft.unit);
+        draft.mode = this.initial.mode;
+        if (JSON.stringify(draft) === JSON.stringify(this.draft)) return;
+        this.leave(() => {
+          this.draft = draft;
+          this.remember(profile);
+          this.populate();
+          this.edit();
+          this.$(".copy").focus();
+        });
       };
       this.$(".follow").onclick = () =>
         this.run(this.enabled ? "turn_off" : "turn_on");
       this.$(".apply-now").onclick = () => this.run("resume_curve");
-      for (const btn of this.dialog.querySelectorAll("[data-run]")) {
-        btn.onclick = () => this.run(btn.dataset.run);
-      }
-      for (const btn of this.dialog.querySelectorAll("[data-shape]")) {
-        btn.onclick = () => {
-          this.draft.mode = btn.dataset.shape;
-          this.edit();
-        };
-      }
-      this.rows.forEach((row, i) => this.bindRow(row, this.knots[i], i));
+      this.$(".resume").onclick = () => this.run("resume_curve");
+      this.$(".point-times").onclick = () => {
+        this.draft.mode = "steps";
+        this.edit();
+        this.$(".save").focus();
+      };
+      this.$(".add-point").onclick = () => {
+        const suggestion = suggestPoint(this.draft);
+        if (!suggestion) return;
+        const { index, point } = suggestion;
+        this.draft.points.splice(index, 0, point);
+        this.populate();
+        this.edit();
+        const name = this.controls.get(point).row.querySelector("[type=text]");
+        name.focus();
+        name.select();
+      };
     }
 
-    bindRow(row, knot, i) {
+    bindRow(row, knot, item) {
       const time = row.querySelector("[type=time]");
       const field = row.querySelector("[type=number]");
-      row.onfocusin = () => knot.toggleAttribute("data-highlight", true);
+      const name = row.querySelector("[type=text]");
+      const remove = row.querySelector(".remove-point");
+      const [less, more] = row.querySelectorAll(".degrees button");
+      const original = Number.isFinite(item.temperature)
+        ? item.temperature
+        : this.initial.points[0].temperature;
+      const setLabels = () => {
+        const title = name
+          ? item.name
+          : row.querySelector("strong").textContent;
+        label(knot, title + " schedule point");
+        label(time, title + " time");
+        label(field, title + " temperature");
+        label(less, "Lower " + title + " temperature");
+        label(more, "Raise " + title + " temperature");
+        if (name) {
+          name.setAttribute("aria-label", title + " name");
+          name.title = title;
+          label(remove, "Remove " + title);
+        }
+      };
+      if (name) {
+        name.value = item.name;
+        name.onfocus = () => name.select();
+        name.oninput = () => {
+          item.name = name.value;
+          this.edit();
+        };
+        name.onblur = () => {
+          const normalized = name.value.trim() || pointName(this.draft.points);
+          if (normalized !== item.name) {
+            name.value = item.name = normalized;
+            this.edit();
+          }
+          setLabels();
+        };
+        name.onkeydown = (event) => {
+          if (event.key === "Enter" && !event.isComposing) time.focus();
+        };
+        remove.onclick = () => {
+          // Removing an unfinished time can unblock other pending moves.
+          this.draft.points = orderedPoints(
+            this.draft.points.filter((p) => p !== item),
+          );
+          this.populate();
+          this.edit();
+          this.$(".add-point").focus();
+        };
+      }
+      setLabels();
+      row.onfocusin = () => {
+        knot.toggleAttribute("data-highlight", true);
+        this.reveal(knot);
+      };
       row.onfocusout = () => knot.removeAttribute("data-highlight");
       knot.onfocus = () => row.toggleAttribute("data-highlight", true);
       knot.onblur = () => row.removeAttribute("data-highlight");
       time.oninput = () => {
-        this.draft.points[i].time = time.value;
+        item.time = time.value;
+        this.orderPoints(item);
         this.edit();
+        this.reveal(knot);
       };
       field.oninput = () => {
-        this.draft.points[i].temperature = field.valueAsNumber;
+        item.temperature = field.valueAsNumber;
         this.edit();
       };
       field.onfocus = () => field.select();
       const adjust = (steps) => {
         const value = field.valueAsNumber;
-        const current = Number.isFinite(value)
-          ? value
-          : this.initial.points[i].temperature;
-        this.change(i, current + steps);
+        const current = Number.isFinite(value) ? value : original;
+        this.change(item, current + steps);
       };
       field.onkeydown = (event) => {
         if (event.key === "ArrowUp" || event.key === "ArrowDown") {
@@ -886,9 +1110,8 @@
           adjust(event.key === "ArrowUp" ? 1 : -1);
         }
       };
-      row
-        .querySelectorAll("button")
-        .forEach((button, j) => (button.onclick = () => adjust(j ? 1 : -1)));
+      less.onclick = () => adjust(-1);
+      more.onclick = () => adjust(1);
       knot.onkeydown = (event) => {
         const step = {
           ArrowLeft: -1,
@@ -903,7 +1126,7 @@
           adjust(step);
         } else if (event.key === "Home" || event.key === "End") {
           event.preventDefault();
-          this.change(i, event.key === "Home" ? this.min : this.max);
+          this.change(item, event.key === "Home" ? this.min : this.max);
         }
       };
       // Keep pointer capture on the original handle as the chart redraws.
@@ -927,7 +1150,7 @@
           center,
           pixels: Math.max(4, (54 * height) / (114 * range)),
           y: event.clientY,
-          value: this.draft.points[i].temperature,
+          value: item.temperature,
         };
       };
       knot.onpointermove = (event) => {
@@ -940,7 +1163,7 @@
           (this.drag.y - event.clientY) / this.drag.pixels,
         );
         const target = this.drag.value + steps;
-        if (target !== this.draft.points[i].temperature) this.change(i, target);
+        if (target !== item.temperature) this.change(item, target);
       };
       knot.onlostpointercapture = () => {
         knot.removeAttribute("data-dragging");
@@ -949,19 +1172,13 @@
       };
     }
 
-    change(i, value) {
+    change(item, value) {
       const temp = Math.max(this.min, Math.min(this.max, Math.round(value)));
-      this.draft.points[i].temperature = temp;
-      this.rows[i].querySelector("[type=number]").value = temp;
+      item.temperature = temp;
+      this.controls.get(item).row.querySelector("[type=number]").value = temp;
       this.edit();
     }
 
-    settings(open) {
-      this.$(".settings").ariaExpanded = String(open);
-      this.$("#curve-settings").hidden = !open;
-      // Keep the quick edits and Save reachable on short screens.
-      this.dialog.scrollTop = open ? this.dialog.scrollHeight : 0;
-    }
     get other() {
       return this.side === "left" ? "right" : "left";
     }
@@ -1008,12 +1225,22 @@
           ? clockLabel(this.card._hass, date)
           : "";
       const nextTemp = number(data.next_temperature);
-      if (data.status === "hold")
-        return next ? "Hold until " + next : "On hold";
-      if (data.status === "skipped") return "Skipped tonight";
+      if (data.status === "hold") {
+        if (data.hold_until_cancelled) return "Until I cancel";
+        if (next && data.next_action === "off")
+          return detail
+            ? "Until the bed empties or " + next
+            : "Until empty or " + next;
+        return next ? "Until " + next : "Manual";
+      }
+      if (data.status === "skipped" && this.card.limits(side).on)
+        return "Until bedtime";
       if (data.status === "reconnecting") return "Reconnecting…";
       if (data.status === "starting") return "Starting…";
-      if (data.status === "scheduled") {
+      if (
+        (data.status === "scheduled" || data.status === "skipped") &&
+        data.next_action !== "temperature"
+      ) {
         const start = next ? "Starts at " + next : "Starts at bedtime";
         return detail && nextTemp !== null
           ? start + " · " + setpoint(nextTemp, this.card.unit) + this.card.unit
@@ -1021,7 +1248,15 @@
       }
       if (data.status === "waiting" && !next)
         return detail ? "Waiting for power" : "Schedule";
-      if (data.daytime_pending && next && nextTemp !== null) {
+      if (data.next_action === "off" && next)
+        return detail ? "Turns off when empty or by " + next : "Off by " + next;
+      // Older installations apply a temperature change at Daytime.
+      if (
+        data.daytime_pending &&
+        !data.next_action &&
+        next &&
+        nextTemp !== null
+      ) {
         const temp = setpoint(nextTemp, this.card.unit);
         return detail
           ? temp + this.card.unit + " when empty or by " + next
@@ -1034,38 +1269,120 @@
 
     render() {
       // Older integrations and beds with disabled curve entities keep their controls.
-      this.bar.hidden = !SIDES.some((side) => this.available(side));
+      let anyAvailable = false;
       for (const side of SIDES) {
         const button = this.bar.querySelector("[data-plan=" + side + "]");
-        button.hidden = !this.available(side);
+        const available = this.available(side);
+        const plan = button.parentElement;
+        plan.hidden = !available;
         const name = this.name(side);
         const tab = this.$("[data-choose=" + side + "] span");
         if (tab.textContent !== name) tab.textContent = name;
         this.$("[data-choose=" + side + "]").disabled =
-          button.hidden || !!this.busy;
-        if (button.hidden) continue;
+          !available || !!this.busy;
+        if (!available) continue;
+        anyAvailable = true;
         const info = this.data(side);
         const summary = this.summary(side);
         const tone = this.card.$("[data-side=" + side + "]").dataset.tone;
         const valid = validCurve(info.curve);
-        const path = valid
-          ? geometry(info.curve).path
-          : "M18 35H120V75H215V50H295V20H334";
-        button.dataset.status = info.status;
+        const { path, width } = valid
+          ? geometry(info.curve)
+          : { path: "M18 35H120V75H215V50H295V20H334", width: 352 };
+        const key = side + "_follow_curve";
+        const previous = plan.dataset.status;
+        const status = !valid
+          ? "unconfigured"
+          : this.card.value(key) === "on"
+            ? info.status
+            : "off";
+        plan.dataset.status = status;
+        const held = status === "hold";
         button.dataset.tone = tone;
+        button
+          .querySelector(".mini")
+          .setAttribute("viewBox", "0 13 " + width + " 90");
         button.querySelector("path").setAttribute("d", path);
         const text = button.querySelector("span");
-        const caption =
-          !valid || info.status === "off" || info.status === "paused"
+        const caption = held
+          ? "Edit"
+          : !valid || status === "off" || status === "paused"
             ? "Schedule"
             : summary;
         if (text.textContent !== caption) text.textContent = caption;
-        label(button, name + " temperature curve");
+        label(button, name + " schedule");
         button.setAttribute(
           "aria-description",
           info.daytime_pending ? this.summary(side, true) : summary,
         );
+
+        // Older backends support resume but cannot change the duration.
+        const duration = this.bar.querySelector("[data-duration=" + side + "]");
+        const resume = this.bar.querySelector("[data-resume=" + side + "]");
+        const canChangeDuration =
+          typeof info.hold_until_cancelled === "boolean";
+        duration.hidden = !held || !canChangeDuration;
+        resume.hidden = !held;
+        if (
+          previous &&
+          (previous === "hold") !== held &&
+          matchMedia("(prefers-reduced-motion: no-preference)").matches
+        ) {
+          plan.animate(
+            { opacity: [0.35, 1], transform: ["translateY(3px)", "none"] },
+            { duration: 180, easing: "ease-out" },
+          );
+        }
+        if (!held) continue;
+        const { on, canSet } = this.card.limits(side);
+        const pending = this.card.pending.has(key);
+        resume.disabled =
+          pending ||
+          this.card.drafts.has(side) ||
+          !canSet ||
+          !(
+            this.card.value("system") === "SYSTEM_ON" ||
+            (!on && this.card.value("system") === "SYSTEM_OFF")
+          ) ||
+          this.card.value("check_water") === "on";
+        resume.setAttribute("aria-busy", pending);
+        duration.disabled = resume.disabled;
+        duration.setAttribute("aria-busy", pending);
+        duration.setAttribute(
+          "aria-pressed",
+          info.hold_until_cancelled === true,
+        );
+        label(duration, "Hold " + name + " until cancelled");
+        duration.setAttribute("aria-description", this.summary(side, true));
+        duration.title = info.hold_until_cancelled
+          ? "Hold until the next point"
+          : "Hold until I cancel";
+        const until = duration.querySelector(".until");
+        if (until.textContent !== summary) {
+          until.textContent = summary;
+          if (
+            previous === "hold" &&
+            matchMedia("(prefers-reduced-motion: no-preference)").matches
+          ) {
+            until.animate(
+              { opacity: [0.3, 1], transform: ["translateY(2px)", "none"] },
+              { duration: 180, easing: "ease-out" },
+            );
+          }
+        }
+        const legacy = resume.querySelector("span");
+        const fallback = canChangeDuration ? "" : summary;
+        if (legacy.textContent !== fallback) legacy.textContent = fallback;
+        label(resume, "Resume " + name + " schedule");
+        resume.setAttribute(
+          "aria-description",
+          this.summary(side, true) +
+            (on
+              ? ". Resume now to use the scheduled temperature."
+              : ". Restore the scheduled temperature without turning on."),
+        );
       }
+      this.bar.hidden = !anyAvailable;
       if (!this.dialog.open) return;
       if (!this.available(this.side)) {
         this.close();
@@ -1089,6 +1406,7 @@
       this.drag = null;
       this.busy = false;
       this.error = "";
+      this.switchError = null;
       this.dirty = false;
       this.saved = validCurve(data.curve);
       this.revision = data.revision;
@@ -1114,17 +1432,56 @@
             ),
           };
       this.draft = structuredClone(this.initial);
-      this.settings(false);
+      this.remember(this.saved ? data.curve : this.initial);
       this.populate();
       this.draw();
-      if (!this.dialog.open) this.dialog.showModal();
+      if (!this.dialog.open) {
+        // Reserve room for the longer schedule once so the tabs stay put.
+        this.dialog.toggleAttribute(
+          "data-extended",
+          SIDES.some(
+            (key) => this.data(key).curve?.points?.length > PHASES.length,
+          ),
+        );
+        this.dialog.showModal();
+      }
       this.dialog.scrollTop = 0;
       this.$("#curve-title").focus({ preventScroll: true });
     }
 
+    remember(profile) {
+      // Use object identity, not list positions. A name or time edit can
+      // move points past each other without changing the stored temperatures.
+      this.originalUnit = profile.unit;
+      this.temperatures = new Map(
+        this.draft.points.map((item, i) => [
+          item,
+          profile.points[i].temperature,
+        ]),
+      );
+    }
+
     populate() {
-      this.rows.forEach((row, i) => {
-        const item = this.draft.points[i];
+      const { points, unit } = this.draft;
+      this.controls.clear();
+      const rows = this.$(".points"),
+        knots = this.$(".knots");
+      let fixed = 0;
+      rows.innerHTML = points
+        .map((point) =>
+          pointMarkup(customPoint(point) ? "custom" : PHASE_IDS[fixed++]),
+        )
+        .join("");
+      knots.innerHTML =
+        '<div class="knot" role="slider" aria-orientation="vertical" tabindex="0"><span></span></div>'.repeat(
+          points.length,
+        );
+      points.forEach((item, i) => {
+        const row = rows.children[i],
+          knot = knots.children[i];
+        this.controls.set(item, { row, knot });
+        const phase = row.dataset.phase;
+        knot.dataset.phase = phase;
         row.querySelector("[type=time]").value = item.time;
         Object.assign(row.querySelector("[type=number]"), {
           min: this.min,
@@ -1132,11 +1489,44 @@
           step: 1,
           value: item.temperature,
         });
-        const knot = this.knots[i];
         knot.setAttribute("aria-valuemin", this.min);
         knot.setAttribute("aria-valuemax", this.max);
+        this.bindRow(row, knot, item);
       });
-      this.$(".scale").textContent = this.draft.unit;
+      this.$(".scale").textContent = unit;
+      this.$(".chart").scrollLeft = 0;
+    }
+
+    reveal(knot) {
+      const chart = this.$(".chart");
+      const center = knot.offsetLeft;
+      const radius = knot.offsetWidth / 2;
+      if (center - radius < chart.scrollLeft)
+        chart.scrollLeft = center - radius;
+      else if (center + radius > chart.scrollLeft + chart.clientWidth)
+        chart.scrollLeft = center + radius - chart.clientWidth;
+    }
+
+    orderPoints(edited) {
+      const { points } = this.draft;
+      const sorted = orderedPoints(points);
+      if (sorted.every((point, i) => point === points[i])) return;
+      this.draft.points = sorted;
+      const active = sorted.indexOf(edited);
+      const { row } = this.controls.get(edited);
+      // Move the other rows around the focused native time input so it
+      // keeps keyboard focus and any in-progress selection.
+      sorted.forEach((item, i) => {
+        if (i !== active)
+          row.parentElement.insertBefore(
+            this.controls.get(item).row,
+            i < active ? row : null,
+          );
+      });
+      this.$(".knots").replaceChildren(
+        ...sorted.map((p) => this.controls.get(p).knot),
+      );
+      row.scrollIntoView({ block: "nearest" });
     }
 
     edit() {
@@ -1172,37 +1562,45 @@
       if (this.dialog.open) this.dialog.close();
     }
 
-    graph(phase) {
-      const { positions, path, night, conditional } = geometry(
+    graph(phase, index) {
+      const { width, positions, solid, conditional, cutoff } = geometry(
         this.draft,
         this.drag,
       );
+      // A 56-unit SVG separation keeps each 44 px pointer target distinct.
+      this.$(".plot").style.minWidth = Math.ceil((width * 44) / 56) + "px";
+      this.$(".plot svg").setAttribute("viewBox", "0 0 " + width + " 114");
       const temps = this.draft.points.map((p) => p.temperature);
       // A flat SVG path has no bounding box for a gradient, even if the
       // separately drawn daytime step rises or falls.
-      const flat = temps.slice(0, DAYTIME).every((t) => t === temps[0]);
+      const flat = temps.every(
+        (t, i) => t === temps[0] || (i === cutoff && i === temps.length - 1),
+      );
       const line = this.$(".line");
-      line.setAttribute("d", night);
+      line.setAttribute("d", solid);
       this.$(".daytime-line").setAttribute("d", conditional);
       line.setAttribute("stroke", flat ? "#b4c4ff" : "url(#line)");
-      this.$(".under").setAttribute("d", path + " V113 H26Z");
-      this.knots.forEach((knot, i) => {
+      this.draft.points.forEach((item, i) => {
+        const { row, knot } = this.controls.get(item);
         const { x, y } = positions[i];
         const temp = temps[i];
         const color = y < 46 ? "#ffb79d" : y > 70 ? "#94d3ff" : "#c0c9ff";
-        this.rows[i].style.setProperty("--dot", color);
+        row.style.setProperty("--dot", color);
         knot.style.setProperty("--dot", color);
-        knot.style.left = (x / 352) * 100 + "%";
+        knot.style.left = (x / width) * 100 + "%";
         knot.style.top = (y / 114) * 100 + "%";
         const previous = positions[i - 1];
         const descending =
           i > 0 &&
-          (this.draft.mode === "steps" || i === DAYTIME) &&
+          (this.draft.mode === "steps" || i >= cutoff) &&
           y > previous.y;
         knot.toggleAttribute("data-below", y < 27 || (descending && y < 88));
-        const current = phase === PHASE_IDS[i] ? "time" : "false";
+        const current =
+          phase === row.dataset.phase && (phase !== "custom" || i === index)
+            ? "time"
+            : "false";
         knot.setAttribute("aria-current", current);
-        this.rows[i].setAttribute("aria-current", current);
+        row.setAttribute("aria-current", current);
         knot.querySelector("span").textContent = temp + "°";
         knot.setAttribute("aria-valuenow", temp);
         knot.setAttribute("aria-valuetext", temp + this.draft.unit);
@@ -1216,7 +1614,11 @@
       const valid = validCurve(this.draft);
       const edit = !this.saved || this.dirty;
       const disconnected = this.card._hass?.connected === false;
-      const locked = !!this.busy || !!this.discard || disconnected;
+      const locked =
+        !!this.busy ||
+        !!this.discard ||
+        disconnected ||
+        this.card.pending.has(side + "_follow_curve");
       const { on, ready } = this.card.limits(side);
       const running = on && ready;
       const canSchedule =
@@ -1228,96 +1630,121 @@
         this.card.offline ||
         this.card.fault ||
         this.card.value("check_water") === "on";
-      const stopped = ["hold", "paused", "skipped"].includes(data.status);
-      const other = this.data(this.other);
-      this.$(".copy").hidden = !validCurve(other.curve);
-      this.$(".copy").textContent = "Copy from " + this.name(this.other);
+      const copy = this.$(".copy");
+      copy.hidden = !validCurve(this.data(this.other).curve);
+      const source = "Copy from " + this.name(this.other);
+      label(copy, source);
+      const copyLabel = copy.querySelector("span");
+      if (copyLabel.textContent !== source) copyLabel.textContent = source;
       for (const choice of this.dialog.querySelectorAll("[data-choose]")) {
         choice.setAttribute("aria-pressed", choice.dataset.choose === side);
         choice.disabled = !!this.busy || !this.available(choice.dataset.choose);
       }
-      for (const shape of this.dialog.querySelectorAll("[data-shape]")) {
-        shape.setAttribute(
-          "aria-pressed",
-          shape.dataset.shape === this.draft.mode,
-        );
-      }
+      this.$(".legacy-timing").hidden = this.draft.mode !== "gradual";
+      this.$(".point-times").disabled = locked || !valid || conflict;
       this.dialog
-        .querySelectorAll(
-          ".point input,.curve-options button,#curve-settings button",
-        )
+        .querySelectorAll(".point input,.remove-point,.curve-options button")
         .forEach((input) => (input.disabled = locked));
-      for (const btn of this.dialog.querySelectorAll(
-        "[data-shift],[data-temp]",
-      )) {
-        const d = Number(btn.dataset.temp ?? 0);
-        btn.disabled =
-          locked ||
-          !valid ||
-          this.draft.points.some(
-            (p) => p.temperature + d < this.min || p.temperature + d > this.max,
-          );
-        if (d) btn.textContent = d < 0 ? "−1°" : "+1°";
-      }
-      this.$(".plot").inert = locked;
+      const add = this.$(".add-point");
+      add.disabled = locked || !valid || !suggestPoint(this.draft);
+      add.title =
+        this.draft.points.length >= MAX_POINTS
+          ? "Up to " + MAX_POINTS + " points per schedule"
+          : valid && add.disabled && !locked
+            ? "No free minutes between points"
+            : "Add point";
+      this.$(".plot").inert = locked || !valid;
       this.$(".close-night").disabled = !!this.busy;
-      let temperatureError = false;
-      this.rows.forEach((row, i) => {
-        const { temperature: temp, time } = this.draft.points[i];
+      let temperatureError = false,
+        nameError = false;
+      const { points } = this.draft;
+      const times = points.map((p) => p.time);
+      const duplicates = new Set(
+        times.filter((time, i) => times.indexOf(time) < i),
+      );
+      let lastFixed = -1;
+      points.forEach((item) => {
+        const { row } = this.controls.get(item);
+        const { temperature: temp, time } = item;
+        if (customPoint(item)) {
+          const invalid = !validName(item.name);
+          row
+            .querySelector("[type=text]")
+            .setAttribute("aria-invalid", invalid);
+          nameError ||= invalid;
+        }
         const wrong = !validTemperature(temp, this.draft.unit);
         row.querySelector("[type=number]").setAttribute("aria-invalid", wrong);
         row
           .querySelector("label")
           .style.setProperty("--width", String(temp).length * 0.5 + "ch");
-        const [less, more] = row.querySelectorAll("button");
+        const [less, more] = row.querySelectorAll(".degrees button");
         less.disabled = locked || temp <= this.min;
         more.disabled = locked || temp >= this.max;
         temperatureError ||= wrong;
-        const offset = (t) =>
-          (minutes(t) - minutes(this.draft.points[0].time) + 1440) % 1440;
-        row
-          .querySelector("[type=time]")
-          .setAttribute(
-            "aria-invalid",
-            !time ||
-              (i > 0 && offset(time) <= offset(this.draft.points[i - 1].time)),
-          );
+        let invalid = !time || duplicates.has(time);
+        if (!customPoint(item) && time && times[0]) {
+          const offset = elapsed(time, times[0]);
+          invalid ||= offset <= lastFixed;
+          lastFixed = offset;
+        }
+        row.querySelector("[type=time]").setAttribute("aria-invalid", invalid);
       });
       if (valid) {
         const live =
           !edit &&
           (["following", "hold"].includes(data.status) ||
             data.daytime_pending ||
-            this.card.value(side + "_curve_phase") === "daytime");
-        this.graph(live ? this.card.value(side + "_curve_phase") : null);
+            ["daytime", "custom"].includes(
+              this.card.value(side + "_curve_phase"),
+            ));
+        this.graph(
+          live ? this.card.value(side + "_curve_phase") : null,
+          data.point_index,
+        );
       }
       this.$(".curve-save").hidden = !edit || !!this.discard;
-      this.$(".curve-run").hidden = edit || !!this.discard;
       this.$(".discard").hidden = !this.discard;
       this.$(".cancel").disabled = !!this.busy;
       this.$(".save").disabled = locked || !valid || conflict;
       this.$(".save").textContent =
-        this.busy === "save_curve" ? "Saving…" : "Save curve";
+        this.busy === "save_curve" ? "Saving…" : "Save";
       this.$(".conflict").hidden = !conflict || !!this.discard;
       const message = this.$(".curve-message");
-      message.textContent = conflict
-        ? "This curve changed on another screen."
-        : disconnected
-          ? "Home Assistant disconnected."
-          : !valid
-            ? temperatureError
-              ? `Use ${this.min}–${this.max}${this.draft.unit} in 1° steps.`
-              : "Set times in order, with Daytime after Wake-up and before the next bedtime."
-            : this.error;
+      let warning = this.error;
+      if (conflict) warning = "This schedule changed on another screen.";
+      else if (disconnected) warning = "Home Assistant disconnected.";
+      else if (nameError)
+        warning = "Use up to 32 characters with no control characters.";
+      else if (temperatureError)
+        warning = `Use ${this.min}–${this.max}${this.draft.unit} in 1° steps.`;
+      else if (times.includes("")) warning = "Enter a time for each point.";
+      else if (duplicates.size)
+        warning = "Choose a different time for each point.";
+      else if (!valid)
+        warning =
+          "Set times in order, with Daytime after Wake-up and before the next bedtime.";
+      message.textContent = warning;
       message.hidden = !message.textContent || !!this.discard;
-      const follow = this.$(".follow");
-      follow.setAttribute("aria-checked", this.enabled);
-      follow.disabled = locked || (!this.enabled && unsafe);
-      this.$(".when").textContent = this.enabled
-        ? this.summary(side, true)
-        : data.starts_at_bedtime === true
-          ? "Turns this side on at bedtime"
-          : "Off";
+      // The switch always reflects the selected side's saved schedule. An
+      // unsaved draft cannot be enabled, but it never prevents switching off.
+      const toggle = this.$(".follow");
+      toggle.setAttribute("aria-label", "Schedule for " + this.name(side));
+      toggle.setAttribute("aria-checked", this.enabled);
+      toggle.disabled =
+        locked || (!this.enabled && (edit || unsafe || conflict));
+      const timing = this.$(".when");
+      if (this.switchError && this.switchError.enabled !== this.enabled)
+        this.switchError = null;
+      timing.toggleAttribute("data-error", !!this.switchError);
+      let status = "Off";
+      if (this.switchError) status = this.switchError.message;
+      else if (this.enabled) status = this.summary(side, true);
+      else if (edit) status = "Save before turning on";
+      else if (this.card.offline) status = "Reconnect to enable";
+      else if (this.card.fault) status = "Clear the fault to enable";
+      else if (unsafe) status = "Check water to enable";
+      if (timing.textContent !== status) timing.textContent = status;
       // Saving an edit never changes the bed. Offer the new target separately
       // when the running side still has a different temperature set.
       const apply = this.$(".apply-now");
@@ -1332,41 +1759,36 @@
         wanted === this.card.limits(side).displayTarget;
       apply.disabled = locked || unsafe;
       if (!apply.hidden) apply.textContent = "Use " + wanted + "° now";
-      for (const btn of this.dialog.querySelectorAll("[data-run]")) {
-        const op = btn.dataset.run;
-        btn.hidden =
-          !this.enabled ||
-          (op === "resume_curve"
-            ? !stopped
-            : op === "hold_curve"
-              ? data.status !== "following"
-              : data.status === "skipped" || data.status === "paused");
-        const rearm = op === "resume_curve" && canSchedule;
-        btn.disabled =
-          locked || (op !== "skip_tonight" && (unsafe || (!running && !rearm)));
-        if (rearm)
-          btn.setAttribute("aria-description", "Starts at next bedtime");
-        else btn.removeAttribute("aria-description");
-      }
+      const resume = this.$(".resume");
+      resume.hidden =
+        !this.enabled || !["paused", "skipped"].includes(data.status);
+      resume.disabled = locked || unsafe || (!running && !canSchedule);
+      if (canSchedule)
+        resume.setAttribute("aria-description", "Starts at next bedtime");
+      else resume.removeAttribute("aria-description");
+      this.$(".curve-actions").hidden =
+        edit || !!this.discard || (apply.hidden && resume.hidden);
     }
 
     save() {
       if (!validCurve(this.draft) || this.$(".save").disabled) return;
       const curve = structuredClone(this.draft);
-      // A time-only edit must not round stored targets after a unit change.
+      // A rename, reorder, copy or time edit must preserve the original
+      // targets even when this dashboard displays a different unit.
+      const source = this.draft.points.map(
+        (p) =>
+          this.temperatures.get(p) ??
+          converted(p.temperature, curve.unit, this.originalUnit),
+      );
       if (
-        this.saved &&
         curve.points.every(
-          (p, i) => p.temperature === this.initial.points[i].temperature,
+          (p, i) =>
+            p.temperature ===
+            converted(source[i], this.originalUnit, curve.unit),
         )
       ) {
-        const original = this.data(this.side).curve;
-        if (validCurve(original)) {
-          curve.unit = original.unit;
-          curve.points.forEach(
-            (p, i) => (p.temperature = original.points[i].temperature),
-          );
-        }
+        curve.unit = this.originalUnit;
+        curve.points.forEach((p, i) => (p.temperature = source[i]));
       }
       this.run("save_curve", {
         ...curve,
@@ -1387,6 +1809,7 @@
       const session = this.session;
       this.busy = action;
       this.error = "";
+      this.switchError = null;
       this.draw();
       const domain = action.startsWith("turn_") ? "switch" : PLATFORM;
       try {
@@ -1399,17 +1822,28 @@
           this.saved = true;
           this.dirty = false;
           this.initial = structuredClone(this.draft);
+          this.remember(data);
           this.revision++;
-          this.settings(false);
         }
       } catch (error) {
-        if (session === this.session)
-          this.error =
-            error?.message || "Could not update the curve. Try again.";
+        if (session !== this.session) return;
+        const message =
+          error?.message || "Could not update the schedule. Try again.";
+        if (domain === "switch")
+          this.switchError = { enabled: this.enabled, message };
+        else this.error = message;
       } finally {
         if (session === this.session) {
           this.busy = false;
           this.draw();
+          if (action === "save_curve" && !this.error) {
+            // Bring the switch into view after saving even a long schedule.
+            this.dialog.scrollTop = 0;
+            const toggle = this.$(".follow");
+            (toggle.disabled ? this.$("#curve-title") : toggle).focus({
+              preventScroll: true,
+            });
+          }
         }
       }
     }
@@ -1651,6 +2085,13 @@
                 : "",
             this.value("check_water") === "on" ? "Check water" : "",
             this.value("system") === "PENDING_ON" ? "Starting" : "",
+            ...SIDES.filter(
+              (side) =>
+                !this.error &&
+                !this.pending.has(side) &&
+                this.value(side) &&
+                this.state(side).attributes.target_status === "failed",
+            ).map((side) => `${this.sideName(side)} · Change not confirmed`),
           ]
             .filter(Boolean)
             .join(" · ");
@@ -1667,7 +2108,6 @@
         follow_occupancy: follow,
         quiet_mode: quiet,
         hub_light: light,
-        turn_off_both: off,
       } = this.buttons;
       const mode = this.state("follow_occupancy");
       const busy = this.pending.has("follow_occupancy");
@@ -1677,7 +2117,7 @@
       follow.setAttribute("aria-busy", busy);
       const delay = number(mode?.attributes?.auto_off_delay);
       follow.title = delay
-        ? `Both sides turn on when someone gets in and turn off ${delay} ${delay === 1 ? "second" : "seconds"} after everyone leaves. Temperature curves take priority.`
+        ? `Both sides turn on when someone gets in and turn off ${delay} ${delay === 1 ? "second" : "seconds"} after everyone leaves. Schedules take priority.`
         : "Start both sides on arrival and turn them off when the bed stays empty.";
       follow.setAttribute("aria-description", follow.title);
       const isQuiet = !this.offline && this.value("quiet_mode") === "on";
@@ -1715,20 +2155,10 @@
         lit && !light.disabled
           ? Math.min(1, 0.3 + (brightness ?? 255) / 255)
           : 0;
+    }
 
-      // Button entities can be "unknown" until the first press.
-      off.disabled =
-        this.offline ||
-        !this.state("turn_off_both") ||
-        this.state("turn_off_both").state === "unavailable" ||
-        this.pending.has("turn_off_both") ||
-        SIDES.every(
-          (s) =>
-            this.value(s) === "off" &&
-            this.state(s)?.attributes?.control_enabled !== true,
-        );
-      off.setAttribute("aria-busy", this.pending.has("turn_off_both"));
-      label(off, "Turn off both sides");
+    sideName(side) {
+      return this.config[side + "_name"]?.trim() || SIDE_LABELS[side];
     }
 
     limits(side) {
@@ -1746,11 +2176,15 @@
         max !== null &&
         target >= min &&
         target <= max;
-      const blocked =
-        this.pending.has(side) || this.pending.has("turn_off_both");
+      const status = ready ? attrs?.target_status : null;
+      // Older integrations turn a side on when a target is sent.
+      const canSave = !on && ["reported", "saved", "failed"].includes(status);
+      const pending = status === "pending";
+      const request = this.pending.get(side);
       return {
         on,
         ready,
+        status,
         target,
         // Keep the reported value for demand and stale command checks.
         displayTarget: target === null ? null : Math.round(target),
@@ -1758,8 +2192,11 @@
         min,
         max,
         valid,
-        canSet: valid && on && !this.fault && !blocked,
-        canPower: ready && !blocked && (on || (valid && !this.fault)),
+        canSet: valid && (on || canSave) && !pending && !this.fault && !request,
+        canPower:
+          ready &&
+          (!request || (canSave && request.saving && !request.start)) &&
+          (on || (valid && !pending && !this.fault)),
       };
     }
 
@@ -1786,17 +2223,43 @@
       const draft = this.drafts.get(side);
       if (
         draft &&
-        (!canSet || draft.base !== target || draft.unit !== this.unit)
+        (!canSet ||
+          draft.on !== on ||
+          draft.base !== target ||
+          draft.unit !== this.unit)
       )
         this.cancelDraft(side);
       const submitting = this.pending.get(side);
-      const shown = canSet
-        ? (this.drafts.get(side)?.temperature ?? limits.displayTarget)
-        : on && ready && !this.fault && submitting?.unit === this.unit
-          ? (submitting.temperature ?? limits.displayTarget)
-          : limits.displayTarget;
+      if (
+        submitting?.saving &&
+        (!ready ||
+          on ||
+          this.fault ||
+          submitting.unit !== this.unit ||
+          limits.status === "pending" ||
+          (submitting.base !== target && submitting.temperature !== target))
+      )
+        submitting.saving = false;
+
+      const confirming = limits.status === "pending";
+      const requested =
+        confirming && !on
+          ? number(this.state(side).attributes.pending_temperature_c)
+          : null;
+      let shown = this.drafts.get(side)?.temperature ?? limits.displayTarget;
+      if (requested !== null && requested >= 10 && requested <= 45)
+        shown = setpoint(requested, this.unit);
+      else if (
+        ready &&
+        !this.fault &&
+        submitting?.unit === this.unit &&
+        submitting.on === on &&
+        limits.status !== "failed" &&
+        (on || submitting.saving || submitting.start)
+      )
+        shown = submitting.temperature ?? shown;
       const zone = this.$(`[data-side="${side}"]`);
-      const name = this.config[side + "_name"]?.trim() || SIDE_LABELS[side];
+      const name = this.sideName(side);
       const button = (action) => this.buttons[side + "_" + action];
       const tone = this.tone(side, limits);
       zone.dataset.tone = tone;
@@ -1842,9 +2305,7 @@
       temp.dataset.digits = String(shown ?? "").length;
       temp.setAttribute(
         "aria-busy",
-        this.drafts.has(side) ||
-          this.pending.has(side) ||
-          this.pending.has("turn_off_both"),
+        confirming || this.drafts.has(side) || this.pending.has(side),
       );
       const activity =
         tone === "warm" ? "Heating" : tone === "cool" ? "Cooling" : "";
@@ -1869,9 +2330,10 @@
       label(button("minus"), `Lower ${name} temperature`);
       label(button("plus"), `Raise ${name} temperature`);
       const measured = current === null ? "—" : current + this.unit;
+      const starting = !on && (confirming || submitting?.start);
       const reading = !ready
         ? "Unavailable"
-        : `${on ? "" : "Off · "}Now ${measured}`;
+        : `${on ? "" : starting ? "Starting · " : "Off · "}Now ${measured}`;
       const climate = button("climate");
       zone.querySelector(".measured > span").textContent = reading;
       climate.querySelector("span").textContent = reading;
@@ -1927,11 +2389,25 @@
       )
         return;
       switch (action) {
-        case "power":
-          if (!this.limits(side).canPower) return;
+        case "power": {
+          const { canPower, on } = this.limits(side);
+          if (!canPower) return;
+          const draft = this.drafts.get(side);
           this.cancelDraft(side);
-          this.send(side, this.limits(side).on ? "turn_off" : "turn_on");
+          // A fast power tap must use the new temperature, not the old one.
+          if (!on && draft)
+            this.send(
+              side,
+              "set_temperature",
+              { temperature: draft.temperature },
+              { start: true },
+            );
+          else if (!on && this.pending.has(side)) {
+            this.pending.get(side).start = true;
+            this.render();
+          } else this.send(side, on ? "turn_off" : "turn_on");
           break;
+        }
         case "minus":
         case "plus":
           this.adjust(side, action === "plus" ? 1 : -1);
@@ -1942,10 +2418,6 @@
             action,
             this.value(action) === "on" ? "turn_off" : "turn_on",
           );
-          break;
-        case "turn_off_both":
-          this.cancelDrafts();
-          this.send(action, "press");
           break;
         default: {
           // Give the native Home Assistant light panel the top layer and focus.
@@ -1970,12 +2442,16 @@
       this.drafts.delete(side);
     }
     cancelDrafts() {
-      for (const side of SIDES) this.cancelDraft(side);
+      for (const side of SIDES) {
+        this.cancelDraft(side);
+        const request = this.pending.get(side);
+        if (request?.saving) request.saving = false;
+      }
     }
 
     // Combine repeated taps, but never let a delayed adjustment wake a stopped bed.
     adjust(side, direction) {
-      const { canSet, target, displayTarget, min, max } = this.limits(side);
+      const { on, canSet, target, displayTarget, min, max } = this.limits(side);
       if (!canSet) return;
       const start = this.drafts.get(side)?.temperature ?? displayTarget;
       this.cancelDraft(side);
@@ -1989,6 +2465,7 @@
             this.isConnected &&
             !this.preview &&
             latest.canSet &&
+            latest.on === on &&
             latest.target === target &&
             unit === this.unit &&
             temperature >= latest.min &&
@@ -1997,23 +2474,54 @@
             this.send(side, "set_temperature", { temperature });
           } else this.render();
         }, 400);
-        this.drafts.set(side, { timer, temperature, base: target, unit });
+        this.drafts.set(side, { timer, temperature, base: target, unit, on });
       }
       this.render();
     }
 
-    async send(key, service, data = {}) {
+    async send(
+      key,
+      service,
+      data = {},
+      { start = service === "turn_on", domain } = {},
+    ) {
       const entity_id = this.ids[key];
       const pending = this.pending;
       if (pending.has(key) || !entity_id) return;
-      pending.set(key, { ...data, unit: this.unit });
+      const saving = service === "set_temperature" && this.value(key) === "off";
+      const request = {
+        ...data,
+        unit: this.unit,
+        on: this.value(key) === "heat_cool",
+        saving,
+        start,
+        base: saving ? this.limits(key).target : null,
+      };
+      pending.set(key, request);
       this.error = "";
       this.render();
       try {
-        await this._hass.callService(entity_id.split(".")[0], service, {
-          entity_id,
-          ...data,
-        });
+        await this._hass.callService(
+          domain ?? entity_id.split(".")[0],
+          service,
+          {
+            entity_id,
+            ...data,
+          },
+        );
+        if (
+          request.saving &&
+          request.start &&
+          this.pending === pending &&
+          this.isConnected &&
+          !this.preview &&
+          this.value(key) === "off" &&
+          !this.offline &&
+          !this.fault
+        ) {
+          request.saving = false;
+          await this._hass.callService("climate", "turn_on", { entity_id });
+        }
       } catch (error) {
         if (this.pending === pending)
           this.error =

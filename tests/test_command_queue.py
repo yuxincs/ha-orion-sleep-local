@@ -38,7 +38,7 @@ async def rejected(request, reason):
 
 @pytest.mark.parametrize("seconds", [7, 16, 32])
 async def test_silence_then_live_report_retries_once(hass, hub, bed, freezer, seconds):
-    request = await pending(hub, bed.set_targets({"left": 24}))
+    request = await pending(hub, bed.set_target("left", 24))
     freezer.tick(timedelta(seconds=seconds))
     async_fire_time_changed_exact(hass)
     await asyncio.sleep(0)
@@ -54,9 +54,9 @@ async def test_silence_then_live_report_retries_once(hass, hub, bed, freezer, se
 
 @pytest.mark.parametrize("off", [True, False])
 async def test_new_manual_request_replaces_pending_target(hub, bed, off):
-    old = await pending(hub, bed.set_targets({"left": 21}))
+    old = await pending(hub, bed.set_target("left", 21))
     bed.offline()
-    newer = asyncio.create_task(bed.clear() if off else bed.set_targets({"left": 25}))
+    newer = asyncio.create_task(bed.clear() if off else bed.set_target("left", 25))
     await asyncio.sleep(0)
     await rejected(old, "state_changed")
     # The first write actually succeeded before connectivity was lost.
@@ -70,7 +70,7 @@ async def test_new_manual_request_replaces_pending_target(hub, bed, off):
 async def test_confirmation_timeout_waits_for_return_even_after_an_intermediate_report(
     hass, hub, bed, freezer
 ):
-    request = await pending(hub, bed.set_targets({"left": 20}))
+    request = await pending(hub, bed.set_target("left", 20))
     # A report in transit still had the old target. The link then goes
     # quiet through the 15-second confirmation timeout.
     hub.push()
@@ -91,7 +91,7 @@ async def test_confirmation_timeout_waits_for_return_even_after_an_intermediate_
     "reason", ["fault", "shutdown", "cleared", "changed", "water", "missing"]
 )
 async def test_recovery_never_overrides_unexpected_state(hub, bed, reason):
-    request = await pending(hub, bed.set_targets({"left": 24}))
+    request = await pending(hub, bed.set_target("left", 24))
     bed.offline()
     if reason == "fault":
         hub.raw["errors"]["FAN"] = 1
@@ -119,7 +119,7 @@ async def test_cold_start_keeps_last_confirmed_step(hass, hub, bed, outcome):
     zone["control_enabled"] = False
     hub.push()
     await hass.async_block_till_done()
-    request = await pending(hub, bed.set_targets({"left": 25}))
+    request = await pending(hub, bed.set_target("left", 25))
     hub.command_received.clear()
     zone.update(control_enabled=True, setpoint=25)
     hub.push()
@@ -148,7 +148,7 @@ async def test_manual_shutdown_during_set_prevents_system_on(hass, hub, bed):
     hub.raw["tec"]["left"]["control_enabled"] = False
     hub.push()
     await hass.async_block_till_done()
-    request = await pending(hub, bed.set_targets({"left": 25}))
+    request = await pending(hub, bed.set_target("left", 25))
     stop = asyncio.create_task(bed.clear())
     await asyncio.sleep(0)
     hub.auto_respond = True
@@ -170,7 +170,7 @@ async def test_light_retries_only_missing_dimmer(hub, bed):
 
 
 async def test_no_replay_after_recovery_deadline(hass, hub, bed, freezer):
-    request = await pending(hub, bed.set_targets({"left": 24}))
+    request = await pending(hub, bed.set_target("left", 24))
     bed.offline()
     freezer.tick(timedelta(seconds=RECONNECT_WINDOW))
     async_fire_time_changed_exact(hass)

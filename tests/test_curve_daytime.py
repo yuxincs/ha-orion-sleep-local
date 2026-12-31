@@ -1,4 +1,4 @@
-"""The fifth curve point follows a clear bed or the latest time, once per day."""
+"""Daytime shuts off the scheduled side when the bed clears or time runs out."""
 
 import asyncio
 from copy import deepcopy
@@ -17,7 +17,7 @@ from test_occupancy_power import report as report
 pytestmark = pytest.mark.freeze_time(BEDTIME)
 
 POINTS = ((0, 22), (1, 20), (2, 21), (3, 23), (4, 26))
-DAYTIME = "SET LEFT 26"
+DAYTIME = "CLEAR LEFT"
 
 
 async def stream(report, seconds, *, right=0):
@@ -39,7 +39,8 @@ async def test_last_departure_applies_daytime_once_without_follow_occupancy(
     assert wake.phase == "wake_up" and wake.attributes["daytime_pending"]
     assert not wake.attributes["active"]
     assert wake.next_at == BEDTIME + timedelta(minutes=4)
-    assert wake.attributes["next_temperature"] == 26
+    assert wake.attributes["next_temperature"] is None
+    assert wake.attributes["next_action"] == "off"
     await report()
     assert hub.commands[-1] == DAYTIME
     assert hub.state("sensor", "left_curve_phase").state == "daytime"
@@ -49,7 +50,10 @@ async def test_last_departure_applies_daytime_once_without_follow_occupancy(
     await stream(report, 50)
     await report()
     assert hub.commands[3:] == [DAYTIME]
-    assert hub.state("climate", "left").state == "heat_cool"
+    assert hub.state("climate", "left").state == "off"
+    assert hub.state("climate", "left").attributes["target_status"] == "saved"
+    assert hub.raw["tec"]["left"]["setpoint"] == 23
+    assert curves.view("left").attributes["next_action"] == "on"
 
 
 @pytest.mark.parametrize("trigger", ["empty", "deadline"])
@@ -83,6 +87,8 @@ async def test_pending_daytime_survives_reload_once(hass, hub, curves, report, t
     await report()
     done = hub.entry.runtime_data.curves.view("left")
     assert done.phase == "daytime" and done.next_at == TOMORROW
+    assert done.attributes["point_index"] == 4
+    assert hub.state("climate", "left").attributes["temperature"] == 26
     await stream(report, 60, right=5)
     assert hub.commands[3:] == [DAYTIME]
 
@@ -191,7 +197,9 @@ async def test_latest_time_applies_daytime_without_confirmed_empty(
     assert hub.commands[3:] == [DAYTIME]
 
 
-async def test_daytime_before_automatic_shutoff_and_next_arrival(hub, curves, report):
+async def test_daytime_stops_once_and_saves_temperature_for_next_arrival(
+    hub, curves, report
+):
     await enable(hub, delay=5)
     await start(curves, mode="steps", points=POINTS)
     await stream(report, 180)
@@ -199,14 +207,14 @@ async def test_daytime_before_automatic_shutoff_and_next_arrival(hub, curves, re
     await report()
     assert hub.commands[-1] == DAYTIME
     await report(after=4)
-    assert hub.state("climate", "left").state == "heat_cool"
+    assert hub.state("climate", "left").state == "off"
     await report()
-    assert hub.commands[-2:] == [DAYTIME, "CLEAR BOTH"]
+    assert hub.commands[3:] == [DAYTIME]
     await stream(report, 55, right=5)
     assert hub.state("climate", "left").state == "off"
     assert hub.state("climate", "left").attributes["temperature"] == 26
     await arrive(report)
-    assert hub.commands[3:] == [DAYTIME, "CLEAR BOTH", "SET BOTH 26 24"]
+    assert hub.commands[3:] == [DAYTIME, "SET BOTH 26 24"]
 
 
 async def test_independent_wake_times_protect_the_later_side(hub, curves, report):
@@ -225,25 +233,107 @@ async def test_independent_wake_times_protect_the_later_side(hub, curves, report
     assert hub.commands[-1] == DAYTIME
     assert curves.view("right").phase == "late_night"
     await stream(report, 59, right=5)
-    assert hub.commands[-2:] == [DAYTIME, "SET RIGHT 26"]
+    assert hub.commands[-2:] == [DAYTIME, "CLEAR RIGHT"]
     await report(after=5)
-    assert hub.commands[-1] == "CLEAR BOTH"
+    assert "CLEAR BOTH" not in hub.commands
+    assert hub.state("climate", "right").attributes["temperature"] == 26
 
 
-@pytest.mark.parametrize(
-    "action", ["stop", "skip", "manual", "external", "off", "reboot", "fault"]
-)
+@pytest.mark.parametrize("source", ["climate", "external"])
+@pytest.mark.parametrize("trigger", ["empty", "deadline"])
+async def test_live_temperature_change_holds_until_daytime(
+    hub, curves, report, source, trigger
+):
+    hub.raw["tec"]["right"]["control_enabled"] = True
+    await report(5, 0, after=0)
+    await start(curves, mode="steps", points=POINTS)
+    await stream(report, 190)
+    if source == "climate":
+        await hub.call("climate", "left", "set_temperature", temperature=24)
+    else:
+        hub.raw["tec"]["left"]["setpoint"] = 24
+        await report(5, 0, after=0)
+
+    held = curves.view("left")
+    assert held.attributes["status"] == "hold"
+    assert held.attributes["daytime_pending"]
+    assert held.attributes["next_action"] == "off"
+    assert held.attributes["next_temperature"] is None
+    assert held.next_at == BEDTIME + timedelta(minutes=4)
+    before = ["SET LEFT 20", "SET LEFT 21", "SET LEFT 23"]
+    if source == "climate":
+        before.append("SET LEFT 24")
+    assert hub.commands == before
+    if trigger == "empty":
+        await report()
+    else:
+        await stream(report, 49)
+        assert hub.commands == before
+        assert hub.state("climate", "left").attributes["temperature"] == 24
+        await report(5, 0)
+    assert hub.commands == [*before, DAYTIME]
+    assert hub.state("climate", "left").state == "off"
+    assert hub.state("climate", "right").state == "heat_cool"
+    assert hub.entry.options["next_start_temperatures_c"] == {"left": 26}
+    assert curves.view("left").phase == "daytime"
+    await stream(report, 60, right=5)
+    assert hub.commands == [*before, DAYTIME]
+
+
+async def test_resume_morning_hold_restores_wake_temperature_and_keeps_daytime(
+    hub, curves, report
+):
+    await start(curves, mode="steps", points=POINTS)
+    await stream(report, 190)
+    await hub.call("climate", "left", "set_temperature", temperature=24)
+    await curves.control("left", "resume")
+    assert hub.commands[-2:] == ["SET LEFT 24", "SET LEFT 23"]
+    resumed = curves.view("left")
+    assert resumed.attributes["status"] != "hold"
+    assert resumed.attributes["daytime_pending"]
+    assert resumed.attributes["next_action"] == "off"
+    assert resumed.next_at == BEDTIME + timedelta(minutes=4)
+    await stream(report, 50)
+    assert hub.commands[-1] == DAYTIME
+    assert hub.entry.options["next_start_temperatures_c"] == {"left": 26}
+
+
+@pytest.mark.parametrize("changed_offline", [False, True])
+async def test_restore_morning_hold_checks_the_held_target_before_shutoff(
+    hass, hub, curves, report, changed_offline
+):
+    await start(curves, mode="steps", points=POINTS)
+    await stream(report, 190)
+    await hub.call("climate", "left", "set_temperature", temperature=24)
+    assert await hass.config_entries.async_unload(hub.entry.entry_id)
+    if changed_offline:
+        # Even the scheduled Wake-up target differs from the confirmed hold.
+        hub.raw["tec"]["left"]["setpoint"] = 23
+    assert await hass.config_entries.async_setup(hub.entry.entry_id)
+    await report(5, 0)
+    restored = hub.entry.runtime_data.curves.view("left")
+    assert restored.attributes["daytime_pending"] is not changed_offline
+    if not changed_offline:
+        assert restored.attributes["status"] == "hold"
+        assert restored.attributes["next_action"] == "off"
+        assert restored.next_at == BEDTIME + timedelta(minutes=4)
+    await stream(report, 49)
+    assert hub.commands[4:] == ([] if changed_offline else [DAYTIME])
+
+
+@pytest.mark.parametrize("action", ["stop", "off", "external_off", "reboot", "fault"])
 async def test_daytime_yields_to_interventions(hub, curves, report, action):
     await start(curves, mode="steps", points=POINTS)
     await stream(report, 190)
-    if action in ("stop", "skip"):
+    if action == "stop":
         await curves.control("left", action)
-    elif action == "manual":
+    elif action in {"off", "external_off"}:
         await hub.call("climate", "left", "set_temperature", temperature=24)
-    elif action == "off":
-        await hub.call("climate", "left", "turn_off")
-    elif action == "external":
-        hub.raw["tec"]["left"]["setpoint"] = 24
+        assert curves.view("left").attributes["status"] == "hold"
+        if action == "off":
+            await hub.call("climate", "left", "turn_off")
+        else:
+            hub.raw["tec"]["left"]["control_enabled"] = False
     elif action == "reboot":
         hub.raw["uptime_ms"] = 5
     else:
@@ -252,9 +342,11 @@ async def test_daytime_yields_to_interventions(hub, curves, report, action):
     hub.raw["errors"]["FAN"] = 0
     assert not curves.view("left").attributes["daytime_pending"]
     await stream(report, 60, right=5)
-    assert DAYTIME not in hub.commands
-    if action == "off":
+    assert hub.commands.count(DAYTIME) == (1 if action == "off" else 0)
+    assert "next_start_temperatures_c" not in hub.entry.options
+    if action in {"off", "external_off"}:
         assert hub.state("climate", "left").state == "off"
+        assert curves.view("left").attributes["status"] != "hold"
 
 
 async def test_daytime_waits_for_new_occupancy_after_reconnect(hub, curves, report):
@@ -280,11 +372,13 @@ async def test_edit_pending_point_replaces_deadline_without_writing(
     profile["points"][-1] = {"time": "22:05", "temperature": 27}
     await curves.save("left", profile)
     assert curves.view("left").next_at == BEDTIME + timedelta(minutes=5)
-    assert curves.view("left").attributes["next_temperature"] == 27
+    assert curves.view("left").attributes["next_temperature"] is None
+    assert curves.view("left").attributes["next_action"] == "off"
     await stream(report, 109)
     assert hub.commands[-1] == "SET LEFT 23"
     await report(5, 0)
-    assert hub.commands[-1] == "SET LEFT 27"
+    assert hub.commands[-1] == DAYTIME
+    assert hub.state("climate", "left").attributes["temperature"] == 27
 
 
 async def test_cannot_remove_a_pending_daytime_point(hub, curves, report):
@@ -323,7 +417,7 @@ async def test_newer_manual_target_cancels_daytime_while_queued(
         hub.push()
         await asyncio.sleep(0)
         assert not curves.view("left").attributes["daytime_pending"]
-        user = asyncio.create_task(bed.set_targets({"left": 24}))
+        user = asyncio.create_task(bed.set_target("left", 24))
         await asyncio.sleep(0)
     await user
     await hass.async_block_till_done()

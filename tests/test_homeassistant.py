@@ -366,31 +366,29 @@ async def test_live_entities_and_diagnostics(hass, hub, freezer):
     assert hub.state("sensor", "left_heart").state == STATE_UNAVAILABLE
 
 
-async def test_climate_and_both_sides(hass, hub, mqtt_mock):
+async def test_only_curve_actions_are_registered(hass, hub):
+    """Manual temperatures use the standard climate entities."""
+    assert set(hass.services.async_services_for_domain(DOMAIN)) == {
+        "save_curve",
+        "hold_curve",
+        "resume_curve",
+    }
+
+
+async def test_per_side_climate_and_whole_bed_shutoff(hass, hub, mqtt_mock):
     hub.raw["system_state"] = "SYSTEM_OFF"
     hub.raw["tec"]["left"]["control_enabled"] = False
     hub.push()
     await hass.async_block_till_done()
-    await hub.call("climate", "right", "set_temperature", temperature=25.125)
+    await hub.call(
+        "climate", "right", "set_temperature", temperature=25.125, hvac_mode="heat_cool"
+    )
     assert hub.commands == ["SET RIGHT 25.12", "SYSTEM ON"]
     assert hub.state("climate", "right").attributes["temperature"] == 25.1
     await hub.call("climate", "left", "turn_off")
     await hub.call("climate", "left", "turn_on")
     assert hub.commands[-2:] == ["CLEAR LEFT", "SET LEFT 22"]
-    device = dr.async_get(hass).async_get_device_by_identifier(
-        (DOMAIN, SERIAL), hub.entry.entry_id
-    )
-    await hass.services.async_call(
-        DOMAIN,
-        "set_temperatures",
-        {"device_id": device.id, "left": 20.5, "right": 23},
-        blocking=True,
-    )
-    assert hub.commands[-1] == "SET BOTH 20.5 23"
-    await hass.services.async_call(
-        DOMAIN, "set_temperatures", {"device_id": device.id, "left": 19}, blocking=True
-    )
-    assert hub.commands[-1] == "SET BOTH 19 19"
+    assert hub.state("climate", "right").attributes["temperature"] == 25.1
     await hub.call("button", "turn_off_both", "press")
     assert hub.commands[-1] == "CLEAR BOTH"
     assert all(hub.state("climate", side).state == "off" for side in ("left", "right"))
@@ -471,7 +469,7 @@ async def test_broker_reconnect_waits_for_fresh_status_then_finishes_queue(hass,
     await hass.async_block_till_done()
     bed = hub.entry.runtime_data
     hub.auto_respond = False
-    first = asyncio.create_task(bed.set_targets({"left": 21}))
+    first = asyncio.create_task(bed.set_target("left", 21))
     await asyncio.wait_for(hub.command_received.wait(), 2)
     second = asyncio.create_task(bed.set_quiet(True))
     await asyncio.sleep(0)
@@ -496,7 +494,7 @@ async def test_interrupt_pending_and_queued_commands(hass, hub, reason):
     hub.push()
     await hass.async_block_till_done()
     bed = hub.entry.runtime_data
-    first = asyncio.create_task(bed.set_targets({"left": 21}))
+    first = asyncio.create_task(bed.set_target("left", 21))
     await asyncio.wait_for(hub.command_received.wait(), 2)
     second = asyncio.create_task(bed.set_quiet(True))
     await asyncio.sleep(0)
@@ -566,17 +564,19 @@ async def test_intervening_change_prevents_start(hass, hub):
         patch.object(bed.broker, "publish", publish),
         pytest.raises(HomeAssistantError) as error,
     ):
-        await bed.set_targets({"left": 21})
+        await bed.set_target("left", 21)
     assert error.value.translation_key == "state_changed"
     assert hub.commands == ["SET LEFT 21"]
 
 
-async def test_both_targets_must_match_together(hass, hub):
+async def test_simultaneous_bedtime_targets_must_match_together(hass, hub):
     hub.auto_respond = False
     hub.push()
     await hass.async_block_till_done()
     bed = hub.entry.runtime_data
-    task = asyncio.create_task(bed.set_targets({"right": 24, "left": 20}))
+    task = asyncio.create_task(
+        bed.start_curve_sides(lambda: {"right": 24, "left": 20}, lambda: True)
+    )
     await asyncio.wait_for(hub.command_received.wait(), 2)
     hub.raw["tec"]["left"]["setpoint"] = 20
     hub.push()
@@ -591,7 +591,7 @@ async def test_both_targets_must_match_together(hass, hub):
 async def test_no_start_if_telemetry_incomplete(hass, hub):
     bed = hub.entry.runtime_data
     with pytest.raises(HomeAssistantError) as error:
-        await bed.set_targets({"left": 20})
+        await bed.set_target("left", 20)
     assert error.value.translation_key == "offline"
     for missing in ("control_enabled", "system_state"):
         original = hub.raw if missing == "system_state" else hub.raw["tec"]["left"]
@@ -599,7 +599,7 @@ async def test_no_start_if_telemetry_incomplete(hass, hub):
         hub.push()
         await hass.async_block_till_done()
         with pytest.raises(HomeAssistantError) as error:
-            await bed.set_targets({"left": 20})
+            await bed.set_target("left", 20)
         assert error.value.translation_key == "hub_not_ready"
         original[missing] = value
     assert not hub.commands

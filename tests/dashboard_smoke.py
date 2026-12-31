@@ -4,6 +4,7 @@ import asyncio
 import secrets
 from datetime import timedelta
 from pathlib import Path
+from unittest.mock import patch
 
 from homeassistant.components import onboarding
 from homeassistant.components.lovelace.const import LOVELACE_DATA
@@ -12,8 +13,11 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.storage import Store
 from homeassistant.setup import async_setup_component
+from homeassistant.util import dt as dt_util
 from test_homeassistant import hub as hub
 from test_homeassistant import sensor
+
+from custom_components.orion_sleep_local import curve_manager
 
 
 async def test_dashboard(hass, hass_client_no_auth, hass_owner_user, local_auth, hub):
@@ -77,14 +81,39 @@ async def test_dashboard(hass, hass_client_no_auth, hass_owner_user, local_auth,
     )
     stop_reporting = async_track_time_interval(hass, report, timedelta(seconds=1))
     try:
-        await runner.communicate(password.encode())
+        # Put the schedule between Bedtime and Early night. Leave HA's HTTP
+        # server and MQTT reports on real time, with all deadlines in the future.
+        night = (dt_util.now() + timedelta(days=1)).replace(hour=23, minute=0)
+        with patch.object(curve_manager, "dt_util", wraps=dt_util) as clock:
+            clock.now.return_value = night
+            clock.utcnow.return_value = dt_util.as_utc(night)
+            await runner.communicate(password.encode())
     finally:
         stop_reporting()
     assert runner.returncode == 0
+    for side in ("left", "right"):
+        profile = hub.entry.options["temperature_curves"][side]["curve"]
+        assert profile["mode"] == "steps"
+        points = profile["points"]
+        # The physical right (HA left) keeps its afternoon point after
+        # copying and removing the point from the opposite side.
+        assert len(points) == (7 if side == "left" else 6)
+        assert points[4]["name"] == "Snooze"
+        assert points[4]["time"] == "08:00"
+        assert points[5] == {"time": "09:15", "temperature": 24}
+        if side == "left":
+            assert points[6] == {
+                "time": "14:00",
+                "name": "Afternoon",
+                "temperature": 25,
+            }
     assert hub.commands == [
         "SET LEFT 23",
+        "SET LEFT 24",  # A manual change starts a temporary override.
+        "SET LEFT 23",  # Resuming restores the scheduled point.
         "CLEAR LEFT",
-        "SET LEFT 23",
+        # The off-side edit and dashboard reload send nothing. Power uses it once.
+        "SET LEFT 22",
         "FAN QUIET ON",
-        "CLEAR BOTH",
+        "CLEAR LEFT",
     ]

@@ -124,7 +124,7 @@ async def test_unattended_start_needs_complete_healthy_report(
     assert idle.view("left").attributes["status"] == "paused"
 
 
-@pytest.mark.parametrize("source", ["stop", "skip", "edit", "power_off"])
+@pytest.mark.parametrize("source", ["stop", "edit", "power_off"])
 async def test_cancel_or_change_before_bedtime(hub, idle, advance, source):
     await arm(idle)
     if source == "edit":
@@ -143,13 +143,11 @@ async def test_cancel_or_change_before_bedtime(hub, idle, advance, source):
         assert hub.commands == ["CLEAR BOTH", "SET LEFT 19", "SYSTEM ON"]
     else:
         assert not hub.commands
-        if source == "skip":
-            assert idle.view("left").next_at == DUE + timedelta(days=1)
         if source == "edit":
             assert idle.view("left").next_at == BEDTIME + timedelta(minutes=4)
 
 
-async def test_skip_expires_at_next_bedtime_when_off(hub, curves, advance):
+async def test_manual_shutoff_expires_at_next_bedtime(hub, curves, advance):
     await start(
         curves, mode="steps", points=((3, 22), (4, 20), (5, 22), (1, 23), (2, 21))
     )
@@ -246,7 +244,6 @@ async def test_bedtime_during_silence_has_a_limited_window(
     "reason",
     [
         "stop",
-        "skip",
         "other_enabled",
         "safety",
         "no_confirmation",
@@ -275,7 +272,7 @@ async def test_revalidate_between_target_and_power(
             hub.raw["tec"]["right"]["control_enabled"] = True
         if reason == "safety":
             hub.raw["safetyOk"] = False
-        if reason in {"stop", "skip"}:
+        if reason == "stop":
             await idle.control("left", reason)
         if reason == "manual_off":
             user.append(asyncio.create_task(bed.clear("left")))
@@ -298,18 +295,18 @@ async def test_revalidate_between_target_and_power(
     if reason == "manual_off":
         expected.append("CLEAR LEFT")
     assert hub.commands == expected
-    if reason in {"stop", "skip"}:
+    if reason == "stop":
         # SET succeeded before cancellation. A later manual request on the
         # other side must not also start the canceled zone.
         left = hub.state("climate", "left")
         assert left.state == "off" and left.attributes["control_enabled"] is True
         with pytest.raises(HomeAssistantError) as err:
-            await bed.set_targets({"right": 23})
+            await bed.set_target("right", 23)
         assert err.value.translation_key == "other_side_enabled"
         assert hub.commands == expected
         await bed.clear()
         assert hub.state("climate", "left").attributes["control_enabled"] is False
-        await bed.set_targets({"right": 23})
+        await bed.set_target("right", 23)
         assert hub.commands[-3:] == ["CLEAR BOTH", "SET RIGHT 23", "SYSTEM ON"]
 
 

@@ -50,7 +50,7 @@ async def test_interrupted_bedtime_finishes_only_missing_steps(
     assert idle.view("left").attributes["status"] == "starting"
 
 
-@pytest.mark.parametrize("reason", ["expired", "stop", "skip", "manual_off"])
+@pytest.mark.parametrize("reason", ["expired", "stop", "manual_off"])
 async def test_interrupted_bedtime_must_still_be_authorized(
     hass, hub, idle, interrupt, freezer, reason
 ):
@@ -58,7 +58,7 @@ async def test_interrupted_bedtime_must_still_be_authorized(
     await interrupt(60, "SET LEFT 19")
     freezer.tick(timedelta(seconds=61 if reason == "expired" else 10))
     async_fire_time_changed_exact(hass)
-    if reason in ("stop", "skip"):
+    if reason == "stop":
         await idle.control("left", reason)
     off = None
     if reason == "manual_off":

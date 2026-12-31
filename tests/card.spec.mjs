@@ -9,6 +9,8 @@ const source = fileURLToPath(
   ),
 );
 const action = (page, name) => page.getByRole("button", { name, exact: true });
+const holdDuration = (page, name) =>
+  action(page, "Hold " + name + " until cancelled");
 const zone = (page, side = "left") => page.locator(`[data-side="${side}"]`);
 const published = (page) => page.evaluate(() => calls);
 const bedSettings = (page) =>
@@ -103,6 +105,15 @@ test("registers once, offers a native visual form and selects this integration o
   await expect(zone(page).locator(".vitals")).toBeHidden();
   await expect(zone(page).locator("h3")).toHaveText("Right");
   await action(page, "Right power, target 68°F").click();
+  await page.evaluate(() =>
+    update("left_curve_phase", "bedtime", { status: "hold" }),
+  );
+  await page.locator("[data-plan=left]").evaluate((button) => button.click());
+  await page
+    .locator("[data-duration=left]")
+    .evaluate((button) => button.click());
+  await page.locator("[data-resume=left]").evaluate((button) => button.click());
+  await expect(editor(page)).toBeHidden();
   expect(await published(page)).toEqual([]);
 });
 
@@ -116,6 +127,18 @@ test("keeps live readings separate from the bed settings popup", async ({
   await expect(details).toHaveAttribute("aria-expanded", "false");
   await expect(extras).toHaveCount(0);
   await expect(page.locator("orion-sleep-card button:visible")).toHaveCount(10);
+  await expect(page.locator('[data-action="schedules"]')).toHaveCount(0);
+  await expect(action(page, "Schedules")).toHaveCount(0);
+  for (const name of ["Sam", "Alex"]) {
+    const plan = action(page, name + " schedule");
+    await expect(plan).toHaveAttribute("aria-haspopup", "dialog");
+    await expect(plan).toHaveAttribute("aria-controls", "schedule-editor");
+  }
+  await expect(page.locator("[data-hold]")).toHaveCount(0);
+  await expect(page.locator("[data-duration]:visible")).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: /^Hold .* temperature$/ }),
+  ).toHaveCount(0);
   await details.press("Enter");
   await expect(details).toHaveAttribute("aria-expanded", "true");
   await expect(extras).toHaveCount(7);
@@ -125,7 +148,17 @@ test("keeps live readings separate from the bed settings popup", async ({
   const gear = action(page, "Bed settings");
   await expect(gear).toHaveAttribute("aria-haspopup", "dialog");
   await gear.press("Enter");
-  await expect(bedSettings(page)).toBeVisible();
+  const settings = bedSettings(page);
+  await expect(settings).toBeVisible();
+  await expect(settings.locator("button:visible")).toHaveCount(4);
+  await expect(action(page, "Close bed settings")).toBeVisible();
+  await expect(
+    settings.getByRole("switch", { name: "Follow occupancy" }),
+  ).toBeChecked();
+  await expect(quietMode(page)).toBeChecked();
+  await expect(action(page, "Hub light, color and brightness")).toBeVisible();
+  await expect(action(page, "Schedules")).toHaveCount(0);
+  await expect(action(page, "Turn off both sides")).toHaveCount(0);
   await quietMode(page).focus();
   await page.keyboard.press("Escape");
   await expect(bedSettings(page)).toBeHidden();
@@ -141,11 +174,47 @@ test("keeps live readings separate from the bed settings popup", async ({
   await expect(bedSettings(page).getByRole("status")).toHaveText(
     "Safety fault",
   );
-  await expect(action(page, "Turn off both sides")).toBeEnabled();
+  await expect(action(page, "Turn off both sides")).toHaveCount(0);
   await page.mouse.click(4, 4);
   await expect(bedSettings(page)).toBeHidden();
   await expect(gear).toBeFocused();
   await expect(extras).toHaveCount(0);
+  expect(await published(page)).toEqual([]);
+});
+
+test("keeps the title, humidity and settings usable on narrow cards", async ({
+  page,
+}) => {
+  const details = action(page, "Bed details");
+  const header = page.locator("orion-sleep-card header");
+  const title = header.locator("h2");
+  const settings = action(page, "Bed settings");
+  for (const width of [265, 295, 320, 350, 390]) {
+    await page.setViewportSize({ width, height: 760 });
+    for (const expanded of [false, true]) {
+      if (expanded) await details.click();
+      await expect(title).toBeVisible();
+      expect(
+        await title.evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
+      ).toBe(true);
+      await expect(settings).toBeInViewport({ ratio: 1 });
+      const buttons = await header
+        .locator("button:visible")
+        .evaluateAll((buttons) =>
+          buttons.map((el) => {
+            const { x, right, width, height } = el.getBoundingClientRect();
+            return { x, right, width, height };
+          }),
+        );
+      expect(buttons).toHaveLength(expanded ? 3 : 2);
+      for (const [i, box] of buttons.entries()) {
+        expect(box.width).toBeGreaterThanOrEqual(44);
+        expect(box.height).toBeGreaterThanOrEqual(44);
+        if (i) expect(box.x).toBeGreaterThanOrEqual(buttons[i - 1].right - 0.5);
+      }
+    }
+    await details.click();
+  }
   expect(await published(page)).toEqual([]);
 });
 
@@ -181,8 +250,9 @@ test("bed settings fit narrow and short screens without moving the card", async 
       );
     });
     expect(fits, `${width}×${height}`).toBe(true);
-    await action(page, "Turn off both sides").scrollIntoViewIfNeeded();
-    await expect(action(page, "Turn off both sides")).toBeInViewport();
+    const light = action(page, "Hub light, color and brightness");
+    await light.scrollIntoViewIfNeeded();
+    await expect(light).toBeInViewport();
     await action(page, "Close bed settings").click();
     await expect(modal).toBeHidden();
     await expect(gear).toBeFocused();
@@ -303,7 +373,7 @@ test("can match HA sleep entities to screen sides without moving climate control
   await expect(action(page, "Left power, target 78°F")).toBeVisible();
   await openCurve(page, "Left");
   await expect(degree(page, "Bedtime")).toHaveValue("78");
-  await action(page, "Close curve editor").click();
+  await action(page, "Close schedule").click();
   expect(await published(page)).toEqual([]);
   await action(page, "Left power, target 78°F").click();
   expect((await published(page))[0].data.entity_id).toBe("climate.demo_right");
@@ -469,9 +539,12 @@ test("animates preheating on an empty bed only on the enabled side", async ({
   await action(page, "Bed details").click();
   await expect(zone(page, "right").locator(".occupancy")).toHaveText("Empty");
   expect(await movement(page)).toEqual([["reverse", "reverse"], []]);
-  await action(page, "Bed settings").click();
-  await action(page, "Turn off both sides").click();
+  await action(page, "Sam power, target 78°F").click();
   expect(await movement(page)).toEqual([[], []]);
+  expect((await published(page)).map(({ service }) => service)).toEqual([
+    "turn_on",
+    "turn_off",
+  ]);
 });
 
 test("pauses the light when the card is outside the viewport", async ({
@@ -725,8 +798,8 @@ test("the number toggles only its own side and retains the target while off", as
   await expect(zone(page).locator(".measured > span")).toHaveText(
     "Off · Now 72°F",
   );
-  await expect(action(page, "Raise Alex temperature")).toBeDisabled();
-  await expect(action(page, "Lower Alex temperature")).toBeDisabled();
+  await expect(action(page, "Raise Alex temperature")).toBeEnabled();
+  await expect(action(page, "Lower Alex temperature")).toBeEnabled();
   await expect(right).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByRole("dialog")).toBeHidden();
   await left.press("Space");
@@ -741,6 +814,203 @@ test("the number toggles only its own side and retains the target while off", as
       data: { entity_id: "climate.demo_left" },
     })),
   );
+});
+
+test("edits an idle side without starting it or changing the next bedtime", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await page.locator("#scenario").selectOption("empty");
+  const target = zone(page).locator(".target");
+  const next = action(page, "Alex schedule");
+  await expect(next).toHaveText("Starts at 10:30 PM");
+  await action(page, "Raise Alex temperature").click();
+  await action(page, "Raise Alex temperature").click();
+  await page.clock.fastForward(450);
+  await expect(target).toHaveText("70°F");
+  await expect(target).toHaveAttribute("aria-pressed", "false");
+  await expect(target).toHaveAttribute("aria-busy", "false");
+  await expect(pad(page)).toHaveAttribute("data-tone", "inactive");
+  await expect(zone(page).locator(".measured > span")).toHaveText(
+    "Off · Now 72°F",
+  );
+  const resume = action(page, "Resume Alex schedule");
+  await expect(holdDuration(page, "Alex")).toHaveText("Until 1 AM");
+  await expect(resume).toBeEnabled();
+  await action(page, "Next change").click();
+  await expect(page.locator("#demo-time")).toHaveText("1:00 AM");
+  await expect(resume).toBeHidden();
+  await expect(target).toHaveText("66°F");
+  await expect(page.locator(".target[aria-pressed=false]")).toHaveCount(2);
+  await expect(next).toHaveText("Starts at 10:30 PM");
+  expect(await published(page)).toEqual([
+    {
+      domain: "climate",
+      service: "set_temperature",
+      data: { entity_id: "climate.demo_left", temperature: 70 },
+    },
+  ]);
+  expect(await page.evaluate(() => card.value("system"))).toBe("SYSTEM_OFF");
+  await action(page, "Next change").click();
+  await expect(target).toHaveAttribute("aria-pressed", "true");
+  await expect(target).toHaveText("68°F");
+  await expect(zone(page, "right").locator(".target")).toHaveAttribute(
+    "aria-pressed",
+    "false",
+  );
+});
+
+test("only enables off-side changes with an integration that saves them", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await page.locator("#scenario").selectOption("single");
+  const lower = action(page, "Lower Sam temperature");
+  await page.evaluate(() =>
+    update("right", "off", { target_status: undefined }),
+  );
+  await expect(lower).toBeDisabled();
+  await page.evaluate(() =>
+    update("right", "off", { target_status: "reported" }),
+  );
+  await expect(lower).toBeEnabled();
+  await lower.click();
+  await page.evaluate(() => update("right", "heat_cool"));
+  await page.clock.fastForward(450);
+  expect(await published(page)).toEqual([]);
+  await expect(zone(page, "right").locator(".target")).toHaveText("78°F");
+});
+
+test("saves a Celsius adjustment before a quick power tap", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await page.locator("#scenario").selectOption("single");
+  await page.locator("#unit").selectOption("°C");
+  const target = zone(page, "right").locator(".target");
+  await action(page, "Lower Sam temperature").click();
+  await target.click();
+  await page.clock.fastForward(500);
+  await expect(target).toHaveText("25°C");
+  await expect(target).toHaveAttribute("aria-pressed", "true");
+  expect(await published(page)).toEqual([
+    {
+      domain: "climate",
+      service: "set_temperature",
+      data: { entity_id: "climate.demo_right", temperature: 25 },
+    },
+    {
+      domain: "climate",
+      service: "turn_on",
+      data: { entity_id: "climate.demo_right" },
+    },
+  ]);
+});
+
+test("waits for a pending save and abandons a start on failure or intervening changes", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await page.locator("#scenario").selectOption("single");
+  const target = zone(page, "right").locator(".target");
+  for (const reason of ["save failed", "offline", "changed", "success"]) {
+    await page.evaluate(() => {
+      reset();
+      calls.length = 0;
+      hass = {
+        ...hass,
+        callService: (domain, service, data) => {
+          if (service !== "set_temperature")
+            return simulate(domain, service, data);
+          calls.push({ domain, service, data });
+          return new Promise((resolve, reject) => {
+            window.finishSave = (reason) => {
+              if (reason === "save failed")
+                return reject(new Error("Save failed"));
+              if (reason === "offline") {
+                card.hass = { ...hass, connected: false };
+                card.hass = hass;
+              }
+              if (reason === "changed")
+                update("right", "off", { temperature: 71 });
+              else
+                update("right", "off", {
+                  temperature: data.temperature,
+                  target_status: "saved",
+                });
+              resolve();
+            };
+          });
+        },
+      };
+      card.hass = hass;
+      card.buttons.right_plus.click();
+    });
+    await page.clock.fastForward(450);
+    await expect(target).toHaveText("79°F");
+    await target.click();
+    await expect(target).toBeDisabled();
+    expect((await published(page)).map((c) => c.service)).toEqual([
+      "set_temperature",
+    ]);
+    await page.evaluate((reason) => window.finishSave(reason), reason);
+    const started = reason === "success";
+    expect(
+      (await published(page)).map((c) => c.service),
+      reason,
+    ).toEqual(started ? ["set_temperature", "turn_on"] : ["set_temperature"]);
+    await expect(target).toHaveAttribute("aria-pressed", String(started));
+    await expect(target).toHaveAttribute("aria-busy", "false");
+    if (reason === "save failed") {
+      await expect(page.getByRole("alert")).toHaveText("Save failed");
+      await expect(target).toHaveText("78°F");
+    }
+  }
+});
+
+test("reports external startup confirmation, failure and the live running target", async ({
+  page,
+}) => {
+  await page.locator("#scenario").selectOption("empty");
+  const target = zone(page).locator(".target");
+  await page.evaluate(() =>
+    update("left", "off", {
+      target_status: "pending",
+      pending_temperature_c: 20.56,
+    }),
+  );
+  await expect(target).toHaveText("69°F");
+  await expect(target).toHaveAttribute("aria-busy", "true");
+  await expect(target).toBeDisabled();
+  await expect(action(page, "Raise Alex temperature")).toBeDisabled();
+  await expect(zone(page).locator(".measured > span")).toHaveText(
+    "Starting · Now 72°F",
+  );
+  await page.evaluate(() => update("left", "off", { target_status: "failed" }));
+  await expect(target).toHaveText("68°F");
+  await expect(target).toHaveAttribute("aria-busy", "false");
+  await expect(target).toBeEnabled();
+  await expect(page.getByRole("status")).toContainText(
+    "Alex · Change not confirmed",
+  );
+  await page.evaluate(() => {
+    update("system", "SYSTEM_ON");
+    update("left", "heat_cool", {
+      temperature: 73,
+      target_status: "pending",
+      pending_temperature_c: 22,
+    });
+  });
+  await expect(page.getByRole("status")).toBeHidden();
+  await expect(target).toHaveText("73°F");
+  await expect(target).toBeEnabled();
+  await expect(action(page, "Raise Alex temperature")).toBeDisabled();
+  await page.evaluate(() =>
+    update("left", "heat_cool", { target_status: "failed" }),
+  );
+  await expect(target).toHaveText("73°F");
+  await expect(page.getByRole("status")).toContainText("Change not confirmed");
+  expect(await published(page)).toEqual([]);
 });
 
 test("power cancels an unsent adjustment and blocks duplicate taps until confirmed", async ({
@@ -769,6 +1039,8 @@ test("power cancels an unsent adjustment and blocks duplicate taps until confirm
   await expect(target).toBeDisabled();
   await expect(target).toHaveAttribute("aria-busy", "true");
   await expect(target).toHaveAttribute("aria-pressed", "true");
+  await expect(action(page, "Sam power, target 78°F")).toBeEnabled();
+  await expect(action(page, "Raise Sam temperature")).toBeEnabled();
   await page.clock.fastForward(1000);
   await page.evaluate(() => window.finishPower());
   await expect(target).toBeEnabled();
@@ -786,11 +1058,11 @@ test("power cancels an unsent adjustment and blocks duplicate taps until confirm
   await expect(target).toHaveText("—");
 });
 
-test("switches sides explicitly, opens native details, toggles quiet and turns both off", async ({
+test("controls power independently, opens native details and toggles quiet mode", async ({
   page,
 }) => {
   await page.locator("#scenario").selectOption("single");
-  await expect(action(page, "Raise Sam temperature")).toBeDisabled();
+  await expect(action(page, "Raise Sam temperature")).toBeEnabled();
   await action(page, "Sam power, target 78°F").click();
   await expect(action(page, "Raise Sam temperature")).toBeEnabled();
   await action(page, "Alex power, target 68°F").click();
@@ -825,8 +1097,11 @@ test("switches sides explicitly, opens native details, toggles quiet and turns b
   await expect(
     action(page, "Hub light, color and brightness"),
   ).toHaveAccessibleDescription("Off");
-  await action(page, "Turn off both sides").click();
-  await expect(action(page, "Turn off both sides")).toBeDisabled();
+  await action(page, "Close bed settings").click();
+  const sam = action(page, "Sam power, target 78°F");
+  await expect(sam).toHaveAttribute("aria-pressed", "true");
+  await sam.click();
+  await expect(page.locator(".target[aria-pressed=false]")).toHaveCount(2);
   expect(await published(page)).toEqual([
     {
       domain: "climate",
@@ -844,9 +1119,9 @@ test("switches sides explicitly, opens native details, toggles quiet and turns b
       data: { entity_id: "switch.demo_quiet_mode" },
     },
     {
-      domain: "button",
-      service: "press",
-      data: { entity_id: "button.demo_turn_off_both" },
+      domain: "climate",
+      service: "turn_off",
+      data: { entity_id: "climate.demo_right" },
     },
   ]);
 });
@@ -857,28 +1132,36 @@ test("one Follow occupancy switch controls the whole bed even when the hub is of
   const follow = page.getByRole("switch", { name: "Follow occupancy" });
   await expect(follow).toBeHidden();
   await action(page, "Bed settings").click();
-  await expect(follow).not.toBeChecked();
-  await expect(follow).toHaveAccessibleDescription(/30 seconds/);
-  await follow.click();
   await expect(follow).toBeChecked();
+  await expect(follow).toHaveAccessibleDescription(/30 seconds/);
+  await page.evaluate(() => update("follow_occupancy", "off"));
+  await expect(follow).not.toBeChecked();
+  await page.evaluate(() =>
+    update("follow_occupancy", "on", { auto_off_delay: 1 }),
+  );
+  await expect(follow).toBeChecked();
+  expect(await published(page)).toEqual([]);
+  await follow.click();
+  await expect(follow).not.toBeChecked();
   await page.evaluate(() => {
-    update("follow_occupancy", "on", { auto_off_delay: 1 });
     for (const key of ["left", "right", "system", "humidity"])
       update(key, "unavailable");
   });
   await expect(bedSettings(page).getByRole("status")).toHaveText("Bed offline");
   await expect(quietMode(page)).toBeDisabled();
   await expect(action(page, "Hub light, color and brightness")).toBeDisabled();
-  await expect(action(page, "Turn off both sides")).toBeDisabled();
+  await expect(action(page, "Turn off both sides")).toHaveCount(0);
   await expect(follow).toHaveAccessibleDescription(/1 second after/);
-  await follow.press("Space");
+  await expect(follow).toBeEnabled();
   await expect(follow).not.toBeChecked();
+  await follow.press("Space");
+  await expect(follow).toBeChecked();
   await page.evaluate(() => {
     card.hass = { ...hass, connected: false };
   });
   await expect(follow).toBeDisabled();
   expect(await published(page)).toEqual(
-    ["turn_on", "turn_off"].map((service) => ({
+    ["turn_off", "turn_on"].map((service) => ({
       domain: "switch",
       service,
       data: { entity_id: "switch.demo_follow_occupancy" },
@@ -901,24 +1184,21 @@ test("hides the occupancy switch if its entity is missing", async ({
   await expect(quietMode(page)).toBeEnabled();
 });
 
-test("can clear an enabled side while the shared hub is off", async ({
+test("a legacy whole-bed button entity does not add a settings control", async ({
   page,
 }) => {
   await page.locator("#scenario").selectOption("empty");
+  await page.evaluate(() => {
+    add("button", "turn_off_both", "unknown");
+    hass = { ...hass, entities: { ...entities } };
+    update("left", "off", { control_enabled: true });
+  });
   await action(page, "Bed settings").click();
-  const clear = action(page, "Turn off both sides");
-  await expect(clear).toBeDisabled();
-  await page.evaluate(() => update("left", "off", { control_enabled: true }));
-  await expect(clear).toBeEnabled();
-  await clear.click();
-  await expect(clear).toBeDisabled();
-  expect(await published(page)).toEqual([
-    {
-      domain: "button",
-      service: "press",
-      data: { entity_id: "button.demo_turn_off_both" },
-    },
-  ]);
+  await expect(action(page, "Turn off both sides")).toHaveCount(0);
+  await expect(page.locator("[data-action=turn_off_both]")).toHaveCount(0);
+  await action(page, "Close bed settings").click();
+  await expect(page.locator(".target[aria-pressed=false]")).toHaveCount(2);
+  expect(await published(page)).toEqual([]);
 });
 
 test("suppresses stale readings, reports faults and permits stopping", async ({
@@ -941,9 +1221,11 @@ test("suppresses stale readings, reports faults and permits stopping", async ({
   await expect(action(page, "Raise Alex temperature")).toBeDisabled();
   await action(page, "Alex power, target 68°F").click();
   await expect(action(page, "Alex power, target 68°F")).toBeDisabled();
-  await action(page, "Bed settings").click();
-  await expect(action(page, "Turn off both sides")).toBeEnabled();
-  await action(page, "Close bed settings").click();
+  const sam = action(page, "Sam power, target 78°F");
+  await expect(sam).toBeEnabled();
+  await sam.click();
+  await expect(sam).toBeDisabled();
+  await expect(page.locator(".target[aria-pressed=false]")).toHaveCount(2);
   await page.locator("#scenario").selectOption("offline");
   await expect(page.getByRole("status")).toHaveText("Bed offline");
   await expect(
@@ -952,7 +1234,16 @@ test("suppresses stale readings, reports faults and permits stopping", async ({
     ),
   ).toHaveCount(0);
   await expect(zone(page)).not.toContainText("68");
-  expect(await published(page)).toHaveLength(1);
+  // Schedules live in HA. Opening the editor while the hub is offline is local.
+  await openCurve(page, "Sam");
+  await action(page, "Close schedule").click();
+  expect(await published(page)).toEqual(
+    ["left", "right"].map((side) => ({
+      domain: "climate",
+      service: "turn_off",
+      data: { entity_id: "climate.demo_" + side },
+    })),
+  );
 });
 
 test("drops delayed taps across a status change, reconfiguration, disconnection or unmount", async ({
@@ -1004,18 +1295,36 @@ test("drops delayed taps across a status change, reconfiguration, disconnection 
     await page.clock.fastForward(500);
     expect(await published(page), reason).toEqual([]);
   }
+});
+
+test("turning off one side cancels only its own pending temperature change", async ({
+  page,
+}) => {
+  await page.clock.install();
   await page.evaluate(() => {
     card.buttons.left_plus.click();
     card.buttons.right_plus.click();
-    card.buttons.settings.click();
-    card.buttons.turn_off_both.click();
+    card.buttons.left_power.click();
   });
   await page.clock.fastForward(500);
+  await expect(action(page, "Alex power, target 68°F")).toHaveAttribute(
+    "aria-pressed",
+    "false",
+  );
+  await expect(action(page, "Sam power, target 79°F")).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
   expect(await published(page)).toEqual([
     {
-      domain: "button",
-      service: "press",
-      data: { entity_id: "button.demo_turn_off_both" },
+      domain: "climate",
+      service: "turn_off",
+      data: { entity_id: "climate.demo_left" },
+    },
+    {
+      domain: "climate",
+      service: "set_temperature",
+      data: { entity_id: "climate.demo_right", temperature: 79 },
     },
   ]);
 });
@@ -1181,10 +1490,9 @@ test("unmounting Home Assistant cancels unsent temperature changes", async ({
   expect(await published(page)).toEqual([]);
 });
 
-const editor = (page) =>
-  page.getByRole("dialog", { name: "Temperature curve" });
-const follow = (page) =>
-  editor(page).getByRole("switch", { name: "Follow curve" });
+const editor = (page) => page.getByRole("dialog", { name: "Schedule" });
+const scheduleSwitch = (page) =>
+  editor(page).getByRole("switch", { name: /^Schedule for / });
 const degree = (page, name) =>
   editor(page).getByRole("spinbutton", {
     name: name + " temperature",
@@ -1192,10 +1500,21 @@ const degree = (page, name) =>
   });
 const timeInput = (page, name) =>
   editor(page).getByLabel(name + " time", { exact: true });
+const pointName = (page, name) =>
+  editor(page).getByRole("textbox", { name: name + " name", exact: true });
+const renamePoint = async (page, old, name) => {
+  await pointName(page, old).fill(name);
+  await page.keyboard.press("Tab");
+};
 const openCurve = async (page, name = "Alex") => {
-  await action(page, name + " temperature curve").click();
+  await action(page, name + " schedule").click();
   await expect(editor(page)).toBeVisible();
 };
+const loadLegacyGradual = (page) =>
+  page.evaluate(() => {
+    const { curve } = hass.states[ids.left_curve_phase].attributes;
+    demoCurves.command("left", "save_curve", { ...curve, mode: "gradual" });
+  });
 
 test("aligns the bed, controls and curves from the foot without remapping entities", async ({
   page,
@@ -1231,8 +1550,8 @@ test("aligns the bed, controls and curves from the foot without remapping entiti
     expect(positions[0][1], attribute).toBeLessThan(positions[1][1]);
   }
   await action(page, "Raise Early night temperature").click();
-  await action(page, "Save curve").click();
-  await action(page, "Close curve editor").click();
+  await action(page, "Save").click();
+  await action(page, "Close schedule").click();
   await action(page, "Left power, target 78°F").click();
   await action(page, "Right power, target 68°F").click();
   expect((await published(page)).map(({ data }) => data.entity_id)).toEqual([
@@ -1246,48 +1565,60 @@ test("keeps the right curve under the right control when the left curve is unava
   page,
 }) => {
   await page.evaluate(() => update("right_curve_phase", "unavailable"));
-  const remaining = action(page, "Alex temperature curve");
+  const remaining = action(page, "Alex schedule");
   await expect(remaining).toBeVisible();
-  await expect(action(page, "Sam temperature curve")).toBeHidden();
+  await expect(action(page, "Sam schedule")).toBeHidden();
+  await expect(page.locator("[data-resume]:visible")).toHaveCount(0);
   const column = await zone(page).boundingBox();
   expect((await remaining.boundingBox()).x).toBeGreaterThanOrEqual(column.x);
   await remaining.click();
   await expect(action(page, "Sam")).toBeDisabled();
+  await action(page, "Close schedule").click();
+  await page.evaluate(() =>
+    update("left_curve_phase", "bedtime", { status: "hold" }),
+  );
+  await expect(holdDuration(page, "Alex")).toHaveText("Until 1 AM");
+  await remaining.click();
+  await expect(scheduleSwitch(page)).toHaveAccessibleName("Schedule for Alex");
+  await expect(action(page, "Sam")).toBeDisabled();
+  await page.evaluate(() => update("left_curve_phase", "unavailable"));
+  await expect(editor(page)).toBeHidden();
+  await expect(page.locator(".plans button:visible")).toHaveCount(0);
 });
 
 test("updates the five-point chart, validates overnight order, and saves to one side", async ({
   page,
 }) => {
-  const left = action(page, "Alex temperature curve");
+  const left = action(page, "Alex schedule");
   await expect(left).toContainText("66° at 1 AM");
-  await expect(action(page, "Sam temperature curve")).toContainText(
-    "74° at 1:30 AM",
-  );
+  await expect(action(page, "Sam schedule")).toContainText("74° at 1:30 AM");
   await openCurve(page);
-  await expect(follow(page)).toBeChecked();
+  await expect(scheduleSwitch(page)).toBeChecked();
   const field = timeInput(page, "Early night");
   const path = editor(page).locator(".plot .line");
   await expect(path).toHaveAttribute("d", /H.*V/);
-  await action(page, "Gradual").click();
-  await expect(path).toHaveAttribute("d", /L/);
+  await expect(editor(page).locator("[data-shape]")).toHaveCount(0);
+  await expect(
+    editor(page).getByRole("button", { name: /^(Steps|Gradual)$/ }),
+  ).toHaveCount(0);
   await field.fill("06:00");
-  await expect(action(page, "Save curve")).toBeDisabled();
+  await expect(action(page, "Save")).toBeDisabled();
   await expect(editor(page)).toContainText("Set times in order");
   await field.fill("00:30");
   await action(page, "Raise Early night temperature").click();
   await expect(degree(page, "Early night")).toHaveValue("67");
   expect(await published(page)).toEqual([]);
-  await action(page, "Save curve").click();
-  await expect(follow(page)).toBeChecked();
+  await action(page, "Save").click();
+  await expect(scheduleSwitch(page)).toBeChecked();
   await action(page, "Sam").click();
   await expect(timeInput(page, "Early night")).toHaveValue("01:30");
   await expect(degree(page, "Early night")).toHaveValue("74");
-  await expect(action(page, "Steps")).toHaveAttribute("aria-pressed", "true");
+  await expect(path).toHaveAttribute("d", /H.*V/);
   await action(page, "Alex").click();
   await expect(field).toHaveValue("00:30");
-  await expect(action(page, "Gradual")).toHaveAttribute("aria-pressed", "true");
+  await expect(path).toHaveAttribute("d", /H.*V/);
   await expect(degree(page, "Early night")).toHaveValue("67");
-  await action(page, "Close curve editor").click();
+  await action(page, "Close schedule").click();
   await expect(left).toContainText("67° at 12:30 AM");
   await expect(zone(page).locator(".target")).toHaveText("68°F");
   expect(await published(page)).toEqual([
@@ -1297,7 +1628,7 @@ test("updates the five-point chart, validates overnight order, and saves to one 
       data: {
         entity_id: "switch.demo_left_follow_curve",
         expected_revision: 1,
-        mode: "gradual",
+        mode: "steps",
         unit: "°F",
         points: [
           { time: "22:30", temperature: 68 },
@@ -1313,9 +1644,498 @@ test("updates the five-point chart, validates overnight order, and saves to one 
   await expect(zone(page).locator(".target")).toHaveText("67°F");
 });
 
-test("requires an editable Daytime on both sides with no add or remove controls", async ({
+test("adds named points, sorts across midnight and tracks the active one", async ({
   page,
 }) => {
+  await openCurve(page);
+  const dialog = editor(page);
+  await action(page, "Add point").click();
+  await expect(pointName(page, "Point 1")).toHaveValue("Point 1");
+  await expect(timeInput(page, "Point 1")).toHaveValue("02:45");
+  await expect(degree(page, "Point 1")).toHaveValue("66");
+  await action(page, "Add point").click();
+  await expect(pointName(page, "Point 2")).toHaveValue("Point 2");
+  await renamePoint(page, "Point 2", "  ");
+  await expect(pointName(page, "Point 2")).toHaveValue("Point 2");
+  await renamePoint(page, "Point 1", "  Settle in  ");
+  await expect(pointName(page, "Settle in")).toHaveValue("Settle in");
+  await expect(dialog.getByRole("slider")).toHaveCount(7);
+  await expect(dialog.getByRole("button", { name: /^Remove / })).toHaveCount(2);
+  const time = timeInput(page, "Settle in");
+  const otherTime = await timeInput(page, "Point 2").inputValue();
+  for (const duplicate of ["01:00", "09:00", "22:30", otherTime]) {
+    await time.fill(duplicate);
+    await expect(action(page, "Save")).toBeDisabled();
+    await expect(dialog).toContainText(
+      "Choose a different time for each point.",
+    );
+  }
+  // One minute before the next Bedtime is the end of this cycle.
+  await time.fill("22:29");
+  await expect(action(page, "Save")).toBeEnabled();
+  await expect(
+    dialog.locator(".point input[type=time]").last(),
+  ).toHaveAccessibleName("Settle in time");
+  await expect(dialog.getByRole("slider").last()).toHaveAccessibleName(
+    "Settle in schedule point",
+  );
+  await time.fill("23:15");
+  await time.blur();
+  await action(page, "Raise Settle in temperature").click();
+  await timeInput(page, "Point 2").fill("00:30");
+  await timeInput(page, "Point 2").blur();
+  await page.evaluate(() => update("humidity", "49"));
+  await expect(degree(page, "Settle in")).toHaveValue("67");
+  await expect(dialog.getByRole("slider").nth(1)).toHaveAccessibleName(
+    "Settle in schedule point",
+  );
+  await expect(dialog.getByRole("slider").nth(2)).toHaveAccessibleName(
+    "Point 2 schedule point",
+  );
+  expect(await published(page)).toEqual([]);
+  await action(page, "Save").click();
+  const [save] = await published(page);
+  expect(save.data.points).toEqual([
+    { time: "22:30", temperature: 68 },
+    { time: "23:15", temperature: 67, name: "Settle in" },
+    { time: "00:30", temperature: 68, name: "Point 2" },
+    { time: "01:00", temperature: 66 },
+    { time: "04:30", temperature: 69 },
+    { time: "07:00", temperature: 74 },
+    { time: "09:00", temperature: 72 },
+  ]);
+  await action(page, "Close schedule").click();
+  await expect(action(page, "Alex schedule")).toHaveText("67° at 11:15 PM");
+  await action(page, "Next change").click();
+  await expect(zone(page).locator(".target")).toHaveText("67°F");
+  await openCurve(page);
+  await expect(
+    dialog.locator(".point[aria-current=time] input[type=text]"),
+  ).toHaveValue("Settle in");
+  await expect(
+    dialog.getByRole("slider", { name: "Settle in schedule point" }),
+  ).toHaveAttribute("aria-current", "time");
+  await action(page, "Close schedule").click();
+  await action(page, "Lower Alex temperature").click();
+  await expect(holdDuration(page, "Alex")).toHaveText("Until 12:30 AM");
+  await expect(zone(page).locator(".target")).toHaveText("66°F");
+  await openCurve(page);
+  await expect(scheduleSwitch(page)).toHaveAccessibleDescription(
+    "Until 12:30 AM",
+  );
+  await expect(action(page, "Resume")).toBeHidden();
+  await action(page, "Close schedule").click();
+  await action(page, "Next change").click();
+  await expect(action(page, "Resume Alex schedule")).toBeHidden();
+  await expect(action(page, "Alex schedule")).toHaveText("66° at 1 AM");
+  await expect(zone(page).locator(".target")).toHaveText("68°F");
+  await openCurve(page);
+  await expect(
+    dialog.locator(".point[aria-current=time] input[type=text]"),
+  ).toHaveValue("Point 2");
+  await action(page, "Remove Settle in").click();
+  await action(page, "Remove Point 2").click();
+  await expect(dialog.getByRole("slider")).toHaveCount(5);
+  await expect(dialog.getByRole("button", { name: /^Remove / })).toHaveCount(0);
+  await action(page, "Save").click();
+  expect((await published(page)).at(-1).data.points).toEqual(
+    save.data.points.filter((p) => !("name" in p)),
+  );
+});
+
+test("reorders custom points in the rows and chart without shifting fixed times", async ({
+  page,
+}) => {
+  await page.locator("#scenario").selectOption("custom");
+  await openCurve(page, "Sam");
+  const wake = timeInput(page, "Wake-up");
+  const save = action(page, "Save");
+  const pointAt = async (index, name) => {
+    await expect(
+      editor(page).locator(".point input[type=time]").nth(index),
+    ).toHaveAccessibleName(name + " time");
+    await expect(
+      editor(page).getByRole("slider").nth(index),
+    ).toHaveAccessibleName(name + " schedule point");
+  };
+
+  await wake.focus();
+  await wake.fill("08:30");
+  await expect(wake).toBeFocused();
+  await expect(save).toBeEnabled();
+  await pointAt(4, "Snooze");
+  await pointAt(5, "Wake-up");
+  await expect(timeInput(page, "Snooze")).toHaveValue("08:15");
+  await expect(timeInput(page, "Daytime")).toHaveValue("09:00");
+  await wake.fill("07:45");
+  await expect(save).toBeEnabled();
+  await pointAt(4, "Wake-up");
+  await pointAt(5, "Snooze");
+
+  // Wake-up can cross Snooze, but it cannot precede Late night.
+  await wake.fill("04:59");
+  await expect(save).toBeDisabled();
+  await expect(wake).toHaveValue("04:59");
+  await expect(timeInput(page, "Late night")).toHaveValue("05:00");
+  await expect(timeInput(page, "Snooze")).toHaveValue("08:15");
+  await action(page, "Cancel").click();
+  await expect(wake).toHaveValue("07:30");
+
+  // Move Wind down from before midnight past three fixed points and Snooze.
+  const windDown = timeInput(page, "Wind down");
+  await windDown.focus();
+  await windDown.fill("08:30");
+  await page.evaluate(() => update("humidity", "51"));
+  await expect(windDown).toBeFocused();
+  await pointAt(4, "Snooze");
+  await pointAt(5, "Wind down");
+  await timeInput(page, "Daytime").fill("08:00");
+  await pointAt(4, "Daytime");
+  await pointAt(5, "Snooze");
+  await pointAt(6, "Wind down");
+  await expect(save).toBeEnabled();
+  expect(await published(page)).toEqual([]);
+  await save.click();
+  const calls = await published(page);
+  expect(calls).toHaveLength(1);
+  expect(calls[0].service).toBe("save_curve");
+  expect(calls[0].data.points).toEqual([
+    { time: "22:45", temperature: 78 },
+    { time: "01:30", temperature: 74 },
+    { time: "05:00", temperature: 76 },
+    { time: "07:30", temperature: 80 },
+    { time: "08:00", temperature: 72 },
+    { time: "08:15", temperature: 77, name: "Snooze" },
+    { time: "08:30", temperature: 76, name: "Wind down" },
+  ]);
+  await action(page, "Close schedule").click();
+  await openCurve(page, "Sam");
+  await pointAt(4, "Daytime");
+  await pointAt(6, "Wind down");
+  await expect(windDown).toHaveValue("08:30");
+  await expect(degree(page, "Wind down")).toHaveValue("76");
+  await expect(timeInput(page, "Daytime")).toHaveValue("08:00");
+  await expect(degree(page, "Daytime")).toHaveValue("72");
+  const rows = editor(page).locator(".point");
+  await expect(rows.first().locator(".power-key")).toHaveText("On");
+  await expect(rows.nth(4).locator(".power-key")).toHaveText("Off");
+  await expect(rows.locator(".power-key")).toHaveCount(2);
+});
+
+test("removing an incomplete time sorts the remaining points", async ({
+  page,
+}) => {
+  await page.locator("#scenario").selectOption("custom");
+  await openCurve(page, "Sam");
+  await timeInput(page, "Snooze").fill("");
+  await timeInput(page, "Wind down").fill("15:00");
+  await expect(action(page, "Save")).toBeDisabled();
+  await action(page, "Remove Snooze").click();
+  await expect(editor(page).getByRole("slider").last()).toHaveAccessibleName(
+    "Wind down schedule point",
+  );
+  await expect(action(page, "Save")).toBeEnabled();
+});
+
+test("copies custom points safely and preserves source degrees on a name and time edit", async ({
+  page,
+}) => {
+  const label = 'Quiet <b> & "cool"';
+  await openCurve(page);
+  await action(page, "Add point").click();
+  await renamePoint(page, "Point 1", label);
+  await action(page, "Raise " + label + " temperature").click();
+  await action(page, "Save").click();
+  await expect(editor(page).locator(".point b, .knot b")).toHaveCount(0);
+  const [save] = await published(page);
+  expect(save.data.points[2]).toEqual({
+    name: label,
+    time: "02:45",
+    temperature: 67,
+  });
+  await action(page, "Sam").click();
+  await action(page, "Copy from Alex").click();
+  await expect(pointName(page, label)).toHaveValue(label);
+  await action(page, "Save").click();
+  expect((await published(page))[1].data.points).toEqual(save.data.points);
+  await action(page, "Close schedule").click();
+  await page.locator("#unit").selectOption("°C");
+  await openCurve(page, "Sam");
+  // 66°F and 67°F both display as 19°C. Moving the point must preserve
+  // its original target, not that of the fixed point it moved across.
+  await expect(degree(page, label)).toHaveValue("19");
+  await renamePoint(page, label, "Breeze");
+  await timeInput(page, "Breeze").fill("23:55");
+  await action(page, "Save").click();
+  const changed = (await published(page))[2].data;
+  expect(changed.unit).toBe("°F");
+  expect(changed.points[1]).toEqual({
+    name: "Breeze",
+    time: "23:55",
+    temperature: 67,
+  });
+  expect(changed.points[2]).toEqual({ time: "01:00", temperature: 66 });
+  await action(page, "Alex").click();
+  await expect(timeInput(page, label)).toHaveValue("02:45");
+});
+
+test("switches a saved gradual schedule to point times only after saving", async ({
+  page,
+}) => {
+  await loadLegacyGradual(page);
+  const original = await page.evaluate(
+    () => hass.states[ids.left_curve_phase].attributes.curve,
+  );
+  await openCurve(page);
+  const convert = action(page, "Use point times");
+  const path = editor(page).locator(".plot .line");
+  await expect(path).toHaveAttribute("d", /L.*L.*L/);
+  await convert.click();
+  await expect(convert).toBeHidden();
+  await expect(path).toHaveAttribute("d", /H.*V/);
+  await action(page, "Cancel").click();
+  await expect(convert).toBeVisible();
+  await expect(path).toHaveAttribute("d", /L.*L.*L/);
+  expect(await published(page)).toEqual([]);
+
+  await convert.click();
+  await action(page, "Save").click();
+  await expect(scheduleSwitch(page)).toBeChecked();
+  expect(await published(page)).toMatchObject([
+    {
+      service: "save_curve",
+      data: { mode: "steps", unit: original.unit, points: original.points },
+    },
+  ]);
+  await action(page, "Close schedule").click();
+  await expect(action(page, "Alex schedule")).toHaveText("66° at 1 AM");
+  await openCurve(page);
+  await expect(convert).toBeHidden();
+  await expect(path).toHaveAttribute("d", /H.*V/);
+});
+
+test("preserves a saved gradual curve on edit and copies its points as steps", async ({
+  page,
+}) => {
+  await loadLegacyGradual(page);
+  await openCurve(page);
+  const path = editor(page).locator(".plot .line");
+  await expect(path).toHaveAttribute("d", /L.*L.*L/);
+  await expect(editor(page).locator("[data-shape]")).toHaveCount(0);
+  await action(page, "Add point").click();
+  await expect(degree(page, "Point 1")).toHaveValue("68");
+  await timeInput(page, "Point 1").fill("00:30");
+  await degree(page, "Point 1").fill("70");
+  await action(page, "Save").click();
+  const [saved] = await published(page);
+  expect(saved.data.mode).toBe("gradual");
+  await action(page, "Remove Point 1").click();
+  await action(page, "Cancel").click();
+  await expect(degree(page, "Point 1")).toHaveValue("70");
+  await expect(path).toHaveAttribute("d", /L.*L.*L/);
+  await action(page, "Close schedule").click();
+  const target = zone(page).locator(".target");
+  await action(page, "Next change").click();
+  await expect(page.locator("#demo-time")).toHaveText("11:30 PM");
+  await expect(target).toHaveText("69°F");
+  await action(page, "Next change").click();
+  await expect(page.locator("#demo-time")).toHaveText("12:30 AM");
+  await expect(target).toHaveText("70°F");
+  await openCurve(page, "Sam");
+  await action(page, "Copy from Alex").click();
+  await expect(path).toHaveAttribute("d", /H.*V/);
+  await action(page, "Save").click();
+  const copy = (await published(page))[1].data;
+  expect(copy.mode).toBe("steps");
+  expect(copy.points).toEqual(saved.data.points);
+  await action(page, "Alex").click();
+  await expect(path).toHaveAttribute("d", /L.*L.*L/);
+});
+
+for (const trigger of ["Leave bed", "Next change"]) {
+  test(
+    "keeps Daytime armed across a custom morning point via " + trigger,
+    async ({ page }) => {
+      await page.locator("#scenario").selectOption("daytime");
+      await openCurve(page, "Sam");
+      await action(page, "Add point").click();
+      await renamePoint(page, "Point 1", "Snooze");
+      await timeInput(page, "Snooze").fill("08:15");
+      await degree(page, "Snooze").fill("76");
+      await timeInput(page, "Daytime").fill("08:45");
+      await degree(page, "Daytime").fill("73");
+      await action(page, "Save").click();
+      await action(page, "Close schedule").click();
+      const summary = action(page, "Sam schedule");
+      await expect(summary).toHaveText("76° at 8:15 AM");
+      const target = zone(page, "right").locator(".target");
+      const resume = action(page, "Resume Sam schedule");
+      await action(page, "Lower Sam temperature").click();
+      await expect(holdDuration(page, "Sam")).toHaveText("Until 8:15 AM");
+      await expect(target).toHaveText("79°F");
+      await action(page, trigger).click();
+      await expect(resume).toBeHidden();
+      if (trigger === "Next change") {
+        await expect(target).toHaveText("76°F");
+        await expect(summary).toHaveText("Off by 8:45 AM");
+        await openCurve(page, "Sam");
+        await expect(
+          editor(page).locator(".point[aria-current=time] input[type=text]"),
+        ).toHaveValue("Snooze");
+        await action(page, "Close schedule").click();
+        await action(page, "Next change").click();
+        await expect(zone(page).locator(".target")).toHaveAttribute(
+          "aria-pressed",
+          "true",
+        );
+      } else {
+        await expect(zone(page).locator(".target")).toHaveAttribute(
+          "aria-pressed",
+          "false",
+        );
+      }
+      await expect(target).toHaveAttribute("aria-pressed", "false");
+      await expect(target).toHaveText("73°F");
+      await expect(summary).toHaveText("Starts at 10:45 PM");
+      await action(page, "Next change").click();
+      await expect(page.locator("#demo-time")).toHaveText(
+        trigger === "Next change" ? "9:00 AM" : "10:30 PM",
+      );
+      await expect(target).toHaveAttribute("aria-pressed", "false");
+      await expect(target).toHaveText("73°F");
+    },
+  );
+}
+
+test("a point after Daytime changes the saved target without powering the bed", async ({
+  page,
+}) => {
+  await page.locator("#scenario").selectOption("daytime");
+  await openCurve(page, "Sam");
+  await action(page, "Add point").click();
+  await renamePoint(page, "Point 1", "Afternoon");
+  await timeInput(page, "Afternoon").fill("15:00");
+  await degree(page, "Afternoon").fill("75");
+  await action(page, "Save").click();
+  await action(page, "Close schedule").click();
+  const target = zone(page, "right").locator(".target");
+  const next = action(page, "Next change");
+  await next.click();
+  await expect(page.locator("#demo-time")).toHaveText("9:00 AM");
+  await expect(action(page, "Sam schedule")).toHaveText("75° at 3 PM");
+  await expect(target).toHaveText("72°F");
+  await expect(target).toHaveAttribute("aria-pressed", "false");
+  await next.click();
+  await expect(page.locator("#demo-time")).toHaveText("3:00 PM");
+  await expect(target).toHaveText("75°F");
+  await expect(page.locator(".target[aria-pressed=false]")).toHaveCount(2);
+  await expect(zone(page).locator(".target")).toHaveText("72°F");
+  expect(
+    await page.evaluate(() => hass.states[ids.right].attributes.target_status),
+  ).toBe("saved");
+  await expect(action(page, "Sam schedule")).toHaveText("Starts at 10:45 PM");
+  await openCurve(page, "Sam");
+  await expect(
+    editor(page).locator(".point[aria-current=time] input[type=text]"),
+  ).toHaveValue("Afternoon");
+  await action(page, "Close schedule").click();
+  await next.click();
+  await expect(target).toHaveAttribute("aria-pressed", "false");
+  await next.click();
+  await expect(page.locator("#demo-time")).toHaveText("10:45 PM");
+  await expect(target).toHaveAttribute("aria-pressed", "true");
+  await expect(target).toHaveText("78°F");
+  expect((await published(page)).map((c) => c.service)).toEqual(["save_curve"]);
+});
+
+for (const trigger of ["Leave bed", "Next change"]) {
+  test(
+    "a manual change after Wake-up still turns off at Daytime via " + trigger,
+    async ({ page }) => {
+      await page.locator("#scenario").selectOption("daytime");
+      const target = zone(page).locator(".target");
+      const resume = action(page, "Resume Alex schedule");
+      await action(page, "Raise Alex temperature").click();
+      await expect(holdDuration(page, "Alex")).toHaveText(
+        "Until empty or 9 AM",
+      );
+      await expect(resume).toHaveAccessibleDescription(/9 AM/);
+      await expect(target).toHaveText("75°F");
+      await expect(action(page, "Sam schedule")).toHaveText("Off by 9 AM");
+      await action(page, trigger).click();
+      await expect(page.locator("#demo-time")).toHaveText(
+        trigger === "Leave bed" ? "7:30 AM" : "9:00 AM",
+      );
+      await expect(resume).toBeHidden();
+      await expect(page.locator(".target[aria-pressed=false]")).toHaveCount(2);
+      await expect(target).toHaveText("72°F");
+      await expect(action(page, "Alex schedule")).toHaveText(
+        "Starts at 10:30 PM",
+      );
+      expect((await published(page)).map((call) => call.service)).toEqual([
+        "set_temperature",
+      ]);
+    },
+  );
+}
+
+for (const powered of [true, false]) {
+  test(
+    "resuming afternoon targets keeps the side " + (powered ? "on" : "off"),
+    async ({ page }) => {
+      await page.clock.install();
+      await page.locator("#scenario").selectOption("afternoon");
+      const next = action(page, "Next change");
+      const target = zone(page, "right").locator(".target");
+      const resume = action(page, "Resume Sam schedule");
+      const check = async (temperature) => {
+        await expect(target).toHaveText(temperature + "°F");
+        await expect(target).toHaveAttribute("aria-pressed", String(powered));
+        await expect(zone(page).locator(".target")).toHaveAttribute(
+          "aria-pressed",
+          "false",
+        );
+      };
+      const adjust = async (until) => {
+        await action(page, "Raise Sam temperature").click();
+        await page.clock.fastForward(450);
+        await expect(holdDuration(page, "Sam")).toHaveText("Until " + until);
+        await expect(resume).toBeEnabled();
+      };
+      await next.click();
+      await expect(page.locator("#demo-time")).toHaveText("9:00 AM");
+      if (powered) await target.click();
+
+      await adjust("3 PM");
+      await check(73);
+      await resume.click();
+      await check(72);
+      await expect(action(page, "Sam schedule")).toHaveText("70° at 3 PM");
+
+      await adjust("3 PM");
+      await next.click();
+      await expect(page.locator("#demo-time")).toHaveText("3:00 PM");
+      await expect(resume).toBeHidden();
+      await check(70);
+      await adjust("10:45 PM");
+      await check(71);
+      await resume.click();
+      await check(70);
+      await expect(resume).toBeHidden();
+      expect((await published(page)).map((call) => call.service)).toEqual([
+        ...(powered ? ["turn_on"] : []),
+        "set_temperature",
+        "resume_curve",
+        "set_temperature",
+        "set_temperature",
+        "resume_curve",
+      ]);
+    },
+  );
+}
+
+test("keeps Daytime required and editable on both sides", async ({ page }) => {
+  await loadLegacyGradual(page);
   await openCurve(page);
   const dialog = editor(page);
   const time = timeInput(page, "Daytime");
@@ -1326,41 +2146,59 @@ test("requires an editable Daytime on both sides with no add or remove controls"
     await expect(dialog.getByText(/^(add|remove) daytime$/i)).toHaveCount(0);
     await expect(time).toHaveValue("09:00");
     await expect(temp).toHaveValue("72");
-    await expect(follow(page)).toBeChecked();
+    await expect(scheduleSwitch(page)).toBeChecked();
   }
   expect(await published(page)).toEqual([]);
   await expect(time).toHaveAccessibleDescription(
     /whole bed is empty after Wake-up/,
   );
-  await expect(dialog.locator(".point small")).toHaveText("When empty or by");
+  await expect(
+    dialog.locator("[data-phase=daytime] .point-name small"),
+  ).toHaveText("When empty or by");
+  await expect(dialog.getByText("Next start", { exact: true })).toHaveCount(0);
+  await expect(temp).toHaveAccessibleDescription(/Saved for the next start/);
+  const keys = dialog.locator(".point .power-key");
+  await expect(keys).toHaveText(["On", "Off"]);
+  const colors = await keys.evaluateAll((els) =>
+    els.map((el) => getComputedStyle(el).color),
+  );
+  expect(colors[0]).not.toBe(colors[1]);
+  for (const [i, phase] of ["bedtime", "daytime"].entries()) {
+    await expect(
+      dialog.locator(`.point[data-phase=${phase}] strong`),
+    ).toHaveCSS("color", colors[i]);
+    await expect(dialog.locator(`.knot[data-phase=${phase}]`)).toHaveCSS(
+      "color",
+      colors[i],
+    );
+  }
   for (const value of ["", "07:00", "06:59", "22:30", "23:45"]) {
     await time.fill(value);
     await expect(time).toHaveAttribute("aria-invalid", "true");
-    await expect(action(page, "Save curve")).toBeDisabled();
+    await expect(action(page, "Save")).toBeDisabled();
   }
   await time.fill("09:45");
   for (const value of ["", "49", "71.5", "114"]) {
     await temp.fill(value);
     await expect(temp).toHaveAttribute("aria-invalid", "true");
-    await expect(action(page, "Save curve")).toBeDisabled();
+    await expect(action(page, "Save")).toBeDisabled();
   }
   await temp.fill("68");
-  const dot = dialog.getByRole("slider", { name: "Daytime curve point" });
+  const dot = dialog.getByRole("slider", { name: "Daytime schedule point" });
   await dot.press("ArrowUp");
   await action(page, "Raise Daytime temperature").click();
   await expect(degree(page, "Daytime")).toHaveValue("70");
-  await action(page, "Gradual").click();
   await expect(dialog.locator(".plot .line")).toHaveAttribute("d", /L.*L.*L/);
   await expect(dialog.locator(".daytime-line")).toHaveAttribute(
     "d",
     /^M\d+ \d+H\d+V\d+$/,
   );
-  await action(page, "Save curve").click();
-  await expect(follow(page)).toBeChecked();
+  await action(page, "Save").click();
+  await expect(scheduleSwitch(page)).toBeChecked();
   const saved = (await published(page))[0].data.points;
   expect(saved).toHaveLength(5);
   expect(saved[4]).toEqual({ time: "09:45", temperature: 70 });
-  await action(page, "Close curve editor").click();
+  await action(page, "Close schedule").click();
   await openCurve(page);
   await expect(time).toHaveValue("09:45");
   await expect(temp).toHaveValue("70");
@@ -1370,23 +2208,40 @@ test("requires an editable Daytime on both sides with no add or remove controls"
   expect(await published(page)).toHaveLength(1);
 });
 
+test("opens the extra points preview and highlights the correct point when names repeat", async ({
+  page,
+}) => {
+  await page.goto("about:blank");
+  await page.goto(demo.href + "#custom");
+  await openCurve(page, "Sam");
+  await expect(timeInput(page, "Snooze")).toHaveValue("08:15");
+  await renamePoint(page, "Wind down", "Snooze");
+  await action(page, "Save").click();
+  await action(page, "Close schedule").click();
+  await action(page, "Next change").click();
+  await openCurve(page, "Sam");
+  const live = editor(page).locator(".point[aria-current=time]");
+  await expect(live).toHaveCount(1);
+  await expect(live.locator("input[type=time]")).toHaveValue("23:45");
+  await expect(live.locator("input[type=text]")).toHaveValue("Snooze");
+});
+
 test("opens the Daytime preview with both curve buttons on first load", async ({
   page,
 }) => {
   await page.goto("about:blank");
   await page.goto(demo.href + "#daytime");
-  await expect(action(page, "Alex temperature curve")).toHaveText(
-    "72° by 9 AM",
-  );
-  await expect(action(page, "Sam temperature curve")).toHaveText("72° by 9 AM");
+  await expect(action(page, "Alex schedule")).toHaveText("Off by 9 AM");
+  await expect(action(page, "Sam schedule")).toHaveText("Off by 9 AM");
   await expect(action(page, "Leave bed")).toBeVisible();
 });
 
 for (const trigger of ["Leave bed", "Next change"]) {
   test(
-    "applies Daytime once after wake-up via " + trigger,
+    "turns both scheduled sides off and saves their next targets via " +
+      trigger,
     async ({ page }) => {
-      const plan = action(page, "Sam temperature curve");
+      const plan = action(page, "Sam schedule");
       const target = zone(page, "right").locator(".target");
       await expect(action(page, "Leave bed")).toBeHidden();
       if (trigger === "Leave bed") {
@@ -1396,25 +2251,79 @@ for (const trigger of ["Leave bed", "Next change"]) {
       }
       await expect(target).toHaveText("80°F");
       await expect(zone(page).locator(".target")).toHaveText("74°F");
-      await expect(plan).toHaveText("72° by 9 AM");
+      await expect(plan).toHaveText("Off by 9 AM");
       await openCurve(page, "Sam");
-      await expect(follow(page)).toHaveAccessibleDescription(
-        "72°F when empty or by 9 AM",
+      await expect(scheduleSwitch(page)).toHaveAccessibleDescription(
+        "Turns off when empty or by 9 AM",
       );
       const current = editor(page).locator(".point[aria-current=time] strong");
       await expect(current).toHaveText("Wake-up");
-      await action(page, "Close curve editor").click();
+      await action(page, "Close schedule").click();
       await action(page, trigger).click();
       await expect(action(page, "Leave bed")).toBeHidden();
       await expect(target).toHaveText("72°F");
       await expect(zone(page).locator(".target")).toHaveText("72°F");
-      await expect(plan).toHaveText("78° at 10:45 PM");
+      await expect(page.locator(".target[aria-pressed=false]")).toHaveCount(2);
+      expect(
+        await page.evaluate(() =>
+          ["left", "right"].map(
+            (s) => hass.states[ids[s]].attributes.target_status,
+          ),
+        ),
+      ).toEqual(["saved", "saved"]);
+      await expect(plan).toHaveText("Starts at 10:45 PM");
       await openCurve(page, "Sam");
       await expect(current).toHaveText("Daytime");
+      await action(page, "Close schedule").click();
       expect(await published(page)).toEqual([]);
+      if (trigger === "Leave bed") {
+        await target.click();
+        await expect(target).toHaveAttribute("aria-pressed", "true");
+        await expect(target).toHaveText("72°F");
+        await expect(zone(page).locator(".target")).toHaveAttribute(
+          "aria-pressed",
+          "false",
+        );
+      } else {
+        await action(page, "Next change").click();
+        await expect(page.locator("#demo-time")).toHaveText("10:30 PM");
+        await expect(zone(page).locator(".target")).toHaveText("68°F");
+        await expect(zone(page).locator(".target")).toHaveAttribute(
+          "aria-pressed",
+          "true",
+        );
+        await expect(target).toHaveAttribute("aria-pressed", "false");
+      }
     },
   );
 }
+
+test("keeps the schedule lines unfilled while editing", async ({ page }) => {
+  await openCurve(page);
+  const plot = editor(page).locator(".plot");
+  const checkLines = async () => {
+    expect(
+      await plot.evaluate(
+        (el) => getComputedStyle(el, "::before").backgroundImage,
+      ),
+    ).toBe("none");
+    expect(
+      await plot
+        .locator("svg path")
+        .evaluateAll((paths) =>
+          paths.map((path) => getComputedStyle(path).fill),
+        ),
+    ).toEqual(["none", "none"]);
+  };
+  await checkLines();
+  await action(page, "Raise Early night temperature").click();
+  await expect(degree(page, "Early night")).toHaveValue("67");
+  await timeInput(page, "Bedtime").fill("19:30");
+  await checkLines();
+  await action(page, "Cancel").click();
+  await checkLines();
+  expect(await published(page)).toEqual([]);
+});
 
 test("tracks the current phase across reports and separates closely spaced handles", async ({
   page,
@@ -1427,7 +2336,7 @@ test("tracks the current phase across reports and separates closely spaced handl
   await expect(first).toHaveAttribute("aria-current", "time");
   await page.evaluate(() => update("humidity", "54"));
   expect(await first.getAttribute("data-below")).toBeNull();
-  await action(page, "Close curve editor").click();
+  await action(page, "Close schedule").click();
   await action(page, "Next change").click();
   await openCurve(page);
   await expect(current).toHaveText("Early night");
@@ -1446,11 +2355,11 @@ test("edits by dragging or keyboard, with a stable layout and cancel", async ({
 }) => {
   await openCurve(page);
   const point = editor(page).getByRole("slider", {
-    name: "Early night curve point",
+    name: "Early night schedule point",
   });
   const box = await point.boundingBox();
   const otherPoint = editor(page).getByRole("slider", {
-    name: "Late night curve point",
+    name: "Late night schedule point",
   });
   const other = await otherPoint.boundingBox();
   const before = await action(
@@ -1478,8 +2387,8 @@ test("edits by dragging or keyboard, with a stable layout and cancel", async ({
   await expect(degree(page, "Early night")).toHaveValue("68");
   await point.press("Home");
   await expect(action(page, "Lower Early night temperature")).toBeDisabled();
-  await action(page, "Curve options").click();
-  await expect(action(page, "Cooler all night")).toBeDisabled();
+  await expect(action(page, "Lower Late night temperature")).toBeEnabled();
+  await expect(degree(page, "Late night")).toHaveValue("69");
   await action(page, "Cancel").click();
   await expect(degree(page, "Early night")).toHaveValue("66");
   expect(await published(page)).toEqual([]);
@@ -1490,7 +2399,7 @@ test("offers a changed current target separately from saving it", async ({
 }) => {
   await openCurve(page);
   await action(page, "Raise Bedtime temperature").click();
-  await action(page, "Save curve").click();
+  await action(page, "Save").click();
   await expect(zone(page).locator(".target")).toHaveText("68°F");
   const use = action(page, "Use 69° now");
   await expect(use).toBeVisible();
@@ -1503,11 +2412,243 @@ test("offers a changed current target separately from saving it", async ({
   ]);
 });
 
-test("creates a curve explicitly, saves without following, and preserves other settings", async ({
+test("slides the selector and switch without restarting on fresh reports", async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.setViewportSize({ width: 412, height: 848 });
+  await page.locator("#scenario").selectOption("custom");
+  await openCurve(page, "Sam");
+  const tabs = editor(page).locator(".sides");
+  const top = (await tabs.boundingBox()).y;
+  for (const [part, target] of [
+    [".sides", "[data-choose=left]"],
+    [".schedule-heading .follow", null],
+  ]) {
+    // Seek the real transition so the test does not depend on frame rate.
+    const [start, middle, end, uninterrupted] = await editor(page)
+      .locator(part)
+      .evaluate((control, target) => {
+        const position = () => {
+          const { transform } = getComputedStyle(
+            control,
+            target ? "::before" : "::after",
+          );
+          return transform === "none" ? 0 : new DOMMatrix(transform).m41;
+        };
+        const slide = () =>
+          control
+            .getAnimations({ subtree: true })
+            .find((a) => a.transitionProperty === "transform");
+        const start = position();
+        (target ? control.querySelector(target) : control).click();
+        const motion = slide();
+        motion.pause();
+        motion.currentTime = motion.effect.getTiming().duration / 3;
+        const middle = position();
+        update("humidity", "47");
+        const uninterrupted = slide() === motion;
+        motion.finish();
+        return [start, middle, position(), uninterrupted];
+      }, target);
+    expect(middle).toBeGreaterThan(Math.min(start, end));
+    expect(middle).toBeLessThan(Math.max(start, end));
+    expect(uninterrupted).toBe(true);
+    // Sam has two more points than Alex. Changing sides keeps the tabs still.
+    expect((await tabs.boundingBox()).y).toBe(top);
+  }
+  await expect(scheduleSwitch(page)).not.toBeChecked();
+  await expect(scheduleSwitch(page)).toHaveAccessibleName("Schedule for Alex");
+});
+
+test("respects reduced motion on switches, selectors and manual overrides", async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const animations = (part) =>
+    part.evaluate((el) => el.getAnimations({ subtree: true }).length);
+  await action(page, "Raise Sam temperature").click();
+  const duration = holdDuration(page, "Sam");
+  await expect(duration).toHaveText("Until 1:30 AM");
+  await duration.click();
+  await expect(duration).toHaveAttribute("aria-pressed", "true");
+  expect(await animations(page.locator(".plans"))).toBe(0);
+  await duration.click();
+  await expect(duration).toHaveAttribute("aria-pressed", "false");
+  expect(await animations(page.locator(".plans"))).toBe(0);
+  await action(page, "Bed settings").click();
+  await expect(quietMode(page)).toBeChecked();
+  await quietMode(page).click();
+  await expect(quietMode(page)).not.toBeChecked();
+  expect(await animations(bedSettings(page))).toBe(0);
+  await action(page, "Close bed settings").click();
+  await openCurve(page, "Sam");
+  await expect(bedSettings(page)).toBeHidden();
+  await expect(scheduleSwitch(page)).toHaveAccessibleDescription(
+    "Until 1:30 AM",
+  );
+  await action(page, "Alex").click();
+  await scheduleSwitch(page).click();
+  await expect(scheduleSwitch(page)).not.toBeChecked();
+  expect(await animations(editor(page))).toBe(0);
+});
+
+test("puts the selected side’s schedule switch above the graph and keeps edits separate", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 600 });
+  await page.locator("#scenario").selectOption("custom");
+  await openCurve(page, "Sam");
+  const toggle = scheduleSwitch(page);
+  await expect(toggle).toHaveCount(1);
+  await expect(toggle).toBeInViewport();
+  await expect(toggle).toHaveAccessibleName("Schedule for Sam");
+  await expect(toggle).toBeChecked();
+  await expect(toggle).toHaveAccessibleDescription("76° at 11:45 PM");
+  const [tab, control, chart] = await Promise.all(
+    [action(page, "Sam"), toggle, editor(page).locator(".chart")].map((el) =>
+      el.boundingBox(),
+    ),
+  );
+  expect(control.y).toBeGreaterThan(tab.y + tab.height);
+  expect(control.y + control.height).toBeLessThanOrEqual(chart.y);
+  await action(page, "Raise Wind down temperature").click();
+  await toggle.click();
+  await expect(toggle).not.toBeChecked();
+  await expect(toggle).toBeDisabled();
+  await expect(toggle).toHaveAccessibleDescription("Save before turning on");
+  await expect(degree(page, "Wind down")).toHaveValue("77");
+  await action(page, "Save").click();
+  await expect(toggle).toBeInViewport();
+  await expect(toggle).toBeEnabled();
+  await expect(toggle).not.toBeChecked();
+  await expect(toggle).toHaveAccessibleDescription("Off");
+  await expect(page.locator("[data-resume=right]")).toBeHidden();
+  await action(page, "Alex").click();
+  await expect(toggle).toHaveAccessibleName("Schedule for Alex");
+  await expect(toggle).toBeChecked();
+  await action(page, "Sam").click();
+  await expect(toggle).not.toBeChecked();
+  await expect(degree(page, "Wind down")).toHaveValue("77");
+  expect(
+    (await published(page)).map(({ service, data }) => [
+      service,
+      data.entity_id,
+    ]),
+  ).toEqual([
+    ["turn_off", "switch.demo_right_follow_curve"],
+    ["save_curve", "switch.demo_right_follow_curve"],
+  ]);
+});
+
+test("keeps a rejected schedule change next to its switch and lets the user retry", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 600 });
+  await page.locator("#scenario").selectOption("custom");
+  await openCurve(page, "Sam");
+  const toggle = scheduleSwitch(page);
+  await page.evaluate(() => {
+    const original = hass.callService.bind(hass);
+    let reject = true;
+    hass = {
+      ...hass,
+      callService: async (...args) => {
+        if (reject) {
+          reject = false;
+          throw new Error("Could not turn off the schedule.");
+        }
+        return original(...args);
+      },
+    };
+    card.hass = hass;
+  });
+  await toggle.click();
+  await expect(toggle).toBeChecked();
+  await expect(toggle).toHaveAccessibleDescription(
+    "Could not turn off the schedule.",
+  );
+  await expect(
+    editor(page).getByText("Could not turn off the schedule."),
+  ).toBeInViewport();
+  await expect(toggle).toBeEnabled();
+  await toggle.click();
+  await expect(toggle).not.toBeChecked();
+  await expect(toggle).toHaveAccessibleDescription("Off");
+  await expect(editor(page)).not.toContainText("Could not turn off");
+});
+
+test("reflects external schedule toggles while the editor is open", async ({
+  page,
+}) => {
+  await openCurve(page);
+  const toggle = scheduleSwitch(page);
+  await expect(toggle).toBeChecked();
+  await page.evaluate(() => {
+    update("left_follow_curve", "off");
+    update("left_curve_phase", "none", {
+      status: "off",
+      active: false,
+      next_at: null,
+    });
+  });
+  await expect(toggle).not.toBeChecked();
+  await expect(toggle).toHaveAccessibleDescription("Off");
+  await expect(page.locator("[data-resume=left]")).toBeHidden();
+  await page.evaluate(() => {
+    update("left_follow_curve", "on");
+    update("left_curve_phase", "bedtime", {
+      status: "following",
+      active: true,
+      next_temperature: 18.89,
+      next_at: "2026-01-02T01:00:00.000Z",
+    });
+  });
+  await expect(toggle).toBeChecked();
+  await expect(toggle).toHaveAccessibleDescription("66° at 1 AM");
+  await expect(
+    editor(page).getByRole("button", { name: /Hold|Skip tonight/ }),
+  ).toHaveCount(0);
+  await action(page, "Close schedule").click();
+  await expect(action(page, "Resume Alex schedule")).toBeHidden();
+  await page.evaluate(() =>
+    update("left_curve_phase", "bedtime", {
+      status: "hold",
+      hold_until_cancelled: false,
+      next_at: "2026-01-02T01:00:00.000Z",
+    }),
+  );
+  await expect(action(page, "Alex schedule").locator(".mini")).toBeVisible();
+  const duration = holdDuration(page, "Alex");
+  await expect(duration).toHaveText("Until 1 AM");
+  await expect(duration).toHaveAttribute("aria-pressed", "false");
+  await page.evaluate(() =>
+    update("left_curve_phase", "bedtime", {
+      hold_until_cancelled: true,
+      next_at: null,
+    }),
+  );
+  await expect(duration).toHaveAttribute("aria-pressed", "true");
+  await expect(duration).toHaveText("Until I cancel");
+  await page.evaluate(() =>
+    update("left_curve_phase", "bedtime", {
+      status: "following",
+      hold_until_cancelled: false,
+      next_at: "2026-01-02T01:00:00.000Z",
+    }),
+  );
+  await expect(duration).toBeHidden();
+  await expect(action(page, "Alex schedule")).toHaveText("66° at 1 AM");
+  await expect(action(page, "Resume Alex schedule")).toBeHidden();
+  expect(await published(page)).toEqual([]);
+});
+
+test("saves a new schedule without activating it or changing power", async ({
   page,
 }) => {
   await page.locator("#scenario").selectOption("new");
   await openCurve(page, "Sam");
+  await expect(action(page, "Copy from Alex")).toBeHidden();
   await expect(timeInput(page, "Daytime")).toHaveValue("09:00");
   await expect(degree(page, "Daytime")).toHaveValue("78");
   await action(page, "Lower Daytime temperature").click();
@@ -1515,25 +2656,29 @@ test("creates a curve explicitly, saves without following, and preserves other s
     "stroke",
     "#b4c4ff",
   );
-  await expect(follow(page)).toBeHidden();
+  await expect(scheduleSwitch(page)).toBeVisible();
+  await expect(scheduleSwitch(page)).toBeDisabled();
+  await expect(scheduleSwitch(page)).toHaveAccessibleDescription(
+    "Save before turning on",
+  );
   const temp = degree(page, "Bedtime");
   await expect(temp).toHaveValue("78");
   await temp.fill("49");
-  await expect(action(page, "Save curve")).toBeDisabled();
+  await expect(action(page, "Save")).toBeDisabled();
   await temp.fill("72.5");
-  await expect(action(page, "Save curve")).toBeDisabled();
+  await expect(action(page, "Save")).toBeDisabled();
   await temp.fill("75");
-  await action(page, "Save curve").click();
-  await expect(follow(page)).not.toBeChecked();
+  await action(page, "Save").click();
+  await expect(scheduleSwitch(page)).not.toBeChecked();
   await expect(zone(page, "right").locator(".target")).toHaveText("78°F");
-  await follow(page).click();
-  await expect(follow(page)).toBeChecked();
+  await scheduleSwitch(page).click();
+  await expect(scheduleSwitch(page)).toBeChecked();
   await expect(zone(page, "right").locator(".target")).toHaveText("75°F");
-  await follow(page).click();
+  await scheduleSwitch(page).click();
   await expect(zone(page, "right").locator(".target")).toHaveText("75°F");
-  await action(page, "Close curve editor").click();
-  const empty = action(page, "Alex temperature curve");
-  const disabled = action(page, "Sam temperature curve");
+  await action(page, "Close schedule").click();
+  const empty = action(page, "Alex schedule");
+  const disabled = action(page, "Sam schedule");
   await expect(empty).toHaveText("Schedule");
   await expect(empty).toHaveAccessibleDescription("Set up a schedule");
   await expect(disabled).toHaveText("Schedule");
@@ -1545,29 +2690,53 @@ test("creates a curve explicitly, saves without following, and preserves other s
   ]);
 });
 
-test("copies either side, shifts through midnight, and edits the whole night", async ({
+test("copies a saved curve directly and edits one bedtime across midnight", async ({
   page,
 }) => {
   await openCurve(page);
-  await action(page, "Curve options").click();
   await action(page, "Copy from Sam").click();
   await expect(degree(page, "Bedtime")).toHaveValue("78");
   await expect(timeInput(page, "Late night")).toHaveValue("05:00");
-  await timeInput(page, "Bedtime").fill("23:50");
-  await action(page, "Curve options").click();
-  await action(page, "15 minutes later").click();
-  await expect(timeInput(page, "Bedtime")).toHaveValue("00:05");
-  await expect(timeInput(page, "Wake-up")).toHaveValue("07:45");
-  await expect(timeInput(page, "Daytime")).toHaveValue("09:15");
-  await action(page, "Cooler all night").click();
-  await expect(degree(page, "Bedtime")).toHaveValue("77");
-  await expect(degree(page, "Wake-up")).toHaveValue("79");
-  await expect(degree(page, "Daytime")).toHaveValue("71");
-  await action(page, "Save curve").click();
+  await action(page, "Cancel").click();
+  await expect(degree(page, "Bedtime")).toHaveValue("68");
+  await expect(timeInput(page, "Late night")).toHaveValue("04:30");
+  expect(await published(page)).toEqual([]);
+
+  await action(page, "Copy from Sam").click();
+  await timeInput(page, "Bedtime").fill("00:05");
+  await action(page, "Lower Bedtime temperature").click();
+  await action(page, "Save").click();
+  const calls = await published(page);
+  expect(calls).toHaveLength(1);
+  expect(calls[0].data.points).toEqual([
+    { time: "00:05", temperature: 77 },
+    { time: "01:30", temperature: 74 },
+    { time: "05:00", temperature: 76 },
+    { time: "07:30", temperature: 80 },
+    { time: "09:00", temperature: 72 },
+  ]);
   await action(page, "Sam").click();
   await expect(timeInput(page, "Bedtime")).toHaveValue("22:45");
-  await expect(degree(page, "Wake-up")).toHaveValue("80");
+  await expect(degree(page, "Bedtime")).toHaveValue("78");
+  await action(page, "Copy from Alex").click();
+  await expect(timeInput(page, "Bedtime")).toHaveValue("00:05");
+  await expect(degree(page, "Bedtime")).toHaveValue("77");
   expect(await published(page)).toHaveLength(1);
+});
+
+test("confirms before copying over an unsaved point", async ({ page }) => {
+  await openCurve(page);
+  await action(page, "Raise Early night temperature").click();
+  await action(page, "Copy from Sam").click();
+  await action(page, "Keep editing").click();
+  await expect(degree(page, "Early night")).toHaveValue("67");
+  await expect(timeInput(page, "Early night")).toHaveValue("01:00");
+  await action(page, "Copy from Sam").click();
+  await action(page, "Discard").click();
+  await expect(degree(page, "Early night")).toHaveValue("74");
+  await expect(timeInput(page, "Early night")).toHaveValue("01:30");
+  await expect(action(page, "Save")).toBeEnabled();
+  expect(await published(page)).toEqual([]);
 });
 
 test("does not lose drafts on telemetry, side changes or accidental dismissal", async ({
@@ -1591,38 +2760,441 @@ test("does not lose drafts on telemetry, side changes or accidental dismissal", 
     update("left_curve_phase", "bedtime", { revision: 4 }),
   );
   await expect(editor(page)).toContainText("changed on another screen");
-  await expect(action(page, "Save curve")).toBeDisabled();
-  await action(page, "Load saved curve").click();
+  await expect(action(page, "Save")).toBeDisabled();
+  await action(page, "Load saved schedule").click();
   await expect(degree(page, "Late night")).toHaveValue("69");
   expect(await published(page)).toEqual([]);
 });
+
+test("keeps edit, duration and resume separate on narrow cards", async ({
+  page,
+}) => {
+  await page.goto("about:blank");
+  await page.goto(demo.href + "#holds");
+  const sam = holdDuration(page, "Sam");
+  const alex = holdDuration(page, "Alex");
+  await expect(sam).toHaveText("Until 3 PM");
+  await expect(alex).toHaveText("Until I cancel");
+  await expect(page.locator("[data-duration] svg")).toHaveCount(0);
+  for (const width of [265, 320, 360, 390, 420]) {
+    await page.setViewportSize({ width, height: 740 });
+    for (const name of ["Sam", "Alex"]) {
+      const edit = action(page, name + " schedule");
+      const duration = holdDuration(page, name);
+      const close = action(page, "Resume " + name + " schedule");
+      await expect(edit.locator(".mini")).toBeVisible();
+      await expect(edit).toHaveText(width === 265 ? "Edit" : "", {
+        useInnerText: true,
+      });
+      // Firefox rounds the corners independently in Playwright's boundingBox.
+      // Use the browser's CSS box to measure 44px targets at fractional positions.
+      const [editRect, durationRect, closeRect] = await Promise.all(
+        [edit, duration, close].map((button) =>
+          button.evaluate((el) => el.getBoundingClientRect().toJSON()),
+        ),
+      );
+      for (const box of [editRect, durationRect, closeRect]) {
+        expect(box.width).toBeGreaterThanOrEqual(44);
+        expect(box.height).toBeGreaterThanOrEqual(44);
+        expect(box.left).toBeGreaterThanOrEqual(0);
+        expect(box.right).toBeLessThanOrEqual(width);
+      }
+      if (width === 265) {
+        expect(editRect.bottom).toBeLessThanOrEqual(
+          Math.min(durationRect.top, closeRect.top) + 1,
+        );
+      } else {
+        expect(editRect.right).toBeLessThanOrEqual(durationRect.left + 1);
+      }
+      expect(durationRect.right).toBeLessThanOrEqual(closeRect.left + 1);
+      const lineCount = await duration.locator(".until").evaluate((el) => {
+        const style = getComputedStyle(el);
+        return Math.round(
+          el.getBoundingClientRect().height / parseFloat(style.lineHeight),
+        );
+      });
+      expect(lineCount).toBeLessThanOrEqual(2);
+    }
+  }
+  expect(await published(page)).toEqual([]);
+});
+
+test("splits the hold duration and resume actions on the adjusted side", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 760 });
+  const duration = holdDuration(page, "Sam");
+  const resume = action(page, "Resume Sam schedule");
+  const schedule = action(page, "Sam schedule");
+  const target = zone(page, "right").locator(".target");
+  await expect(duration).toBeHidden();
+  await expect(resume).toBeHidden();
+  await action(page, "Raise Sam temperature").press("Space");
+  await expect(duration).toHaveText("Until 1:30 AM");
+  await expect(duration).toHaveAttribute("data-duration", "right");
+  await expect(duration).toHaveAttribute("aria-pressed", "false");
+  await expect(schedule).toHaveAttribute("data-plan", "right");
+  await expect(schedule).toHaveAttribute("aria-controls", "schedule-editor");
+  await expect(schedule.locator(".mini")).toBeVisible();
+  await expect(resume).toHaveAttribute("data-resume", "right");
+  await expect(resume).toHaveAccessibleDescription(/1:30 AM/);
+  await expect(resume).toHaveText("");
+  await expect(resume.locator("svg")).toBeVisible();
+  const [label, close] = await Promise.all([
+    duration.boundingBox(),
+    resume.boundingBox(),
+  ]);
+  expect(label.x + label.width).toBeLessThanOrEqual(close.x + 1);
+  expect(close.x + close.width).toBeLessThanOrEqual(320);
+  await duration.press("Space");
+  await expect(duration).toHaveAttribute("aria-pressed", "true");
+  await expect(duration).toHaveText("Until I cancel");
+  await expect(target).toHaveText("79°F");
+  await expect(target).toHaveAttribute("aria-pressed", "true");
+  await expect(action(page, "Alex schedule")).toHaveText("66° at 1 AM");
+  await expect(editor(page)).toBeHidden();
+  await duration.click();
+  await expect(duration).toHaveAttribute("aria-pressed", "false");
+  await expect(duration).toHaveText("Until 1:30 AM");
+  await expect(target).toHaveText("79°F");
+  await expect(target).toHaveAttribute("aria-pressed", "true");
+  await resume.click();
+  await expect(editor(page)).toBeHidden();
+  await expect(schedule).toHaveText("74° at 1:30 AM");
+  await expect(duration).toBeHidden();
+  await expect(resume).toBeHidden();
+  await expect(target).toHaveText("78°F");
+  expect(await published(page)).toEqual([
+    {
+      domain: "climate",
+      service: "set_temperature",
+      data: { entity_id: "climate.demo_right", temperature: 79 },
+    },
+    ...[true, false].map((until_cancelled) => ({
+      domain: "orion_sleep_local",
+      service: "hold_curve",
+      data: { entity_id: "switch.demo_right_follow_curve", until_cancelled },
+    })),
+    {
+      domain: "orion_sleep_local",
+      service: "resume_curve",
+      data: { entity_id: "switch.demo_right_follow_curve" },
+    },
+  ]);
+});
+
+test("older installations can edit a held schedule and resume without a duration toggle", async ({
+  page,
+}) => {
+  await action(page, "Raise Alex temperature").click();
+  await expect(holdDuration(page, "Alex")).toHaveText("Until 1 AM");
+  await page.evaluate(() => {
+    const id = ids.left_curve_phase;
+    const { hold_until_cancelled, ...attributes } = hass.states[id].attributes;
+    hass = {
+      ...hass,
+      states: { ...hass.states, [id]: { ...hass.states[id], attributes } },
+    };
+    card.hass = hass;
+  });
+  const resume = action(page, "Resume Alex schedule");
+  await expect(holdDuration(page, "Alex")).toBeHidden();
+  await expect(resume).toHaveText("Until 1 AM");
+  const edit = action(page, "Alex schedule");
+  await expect(edit).toHaveAttribute("aria-controls", "schedule-editor");
+  await expect(edit.locator(".mini")).toBeVisible();
+  const [editRect, resumeRect] = await Promise.all([
+    edit.boundingBox(),
+    resume.boundingBox(),
+  ]);
+  expect(editRect.x + editRect.width).toBeLessThanOrEqual(resumeRect.x + 1);
+  await openCurve(page);
+  await expect(scheduleSwitch(page)).toHaveAccessibleDescription("Until 1 AM");
+  await page.keyboard.press("Escape");
+  await expect(edit).toBeFocused();
+  await expect(resume).toHaveText("Until 1 AM");
+  await resume.click({ position: { x: 12, y: 20 } });
+  await expect(action(page, "Alex schedule")).toHaveText("66° at 1 AM");
+  await expect(zone(page).locator(".target")).toHaveText("68°F");
+  expect((await published(page)).map((call) => call.service)).toEqual([
+    "set_temperature",
+    "resume_curve",
+  ]);
+});
+
+test("a held temperature survives Daytime, an afternoon point and Bedtime without holding power", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await page.locator("#scenario").selectOption("afternoon");
+  // Keep Alex on the same clock so the simulation visits every point.
+  await openCurve(page);
+  await action(page, "Copy from Sam").click();
+  await action(page, "Save").click();
+  await action(page, "Close schedule").click();
+  const duration = holdDuration(page, "Sam");
+  const target = zone(page, "right").locator(".target");
+  const next = action(page, "Next change");
+  const check = async (time, temperature, on) => {
+    await expect(page.locator("#demo-time")).toHaveText(time);
+    await expect(duration).toHaveAttribute("aria-pressed", "true");
+    await expect(duration).toHaveText("Until I cancel");
+    await expect(target).toHaveAttribute("aria-pressed", String(on));
+    await expect(target).toHaveText(temperature + "°F");
+  };
+  await action(page, "Raise Sam temperature").click();
+  await page.clock.fastForward(450);
+  await expect(duration).toHaveText("Until empty or 9 AM");
+  await duration.click();
+  await check("7:30 AM", 81, true);
+  await next.click();
+  await check("9:00 AM", 81, false);
+  await action(page, "Lower Sam temperature").click();
+  await page.clock.fastForward(450);
+  await check("9:00 AM", 80, false);
+  await next.click();
+  await check("3:00 PM", 80, false);
+  await expect(zone(page).locator(".target")).toHaveText("70°F");
+  await next.click();
+  await check("10:45 PM", 80, true);
+  await action(page, "Resume Sam schedule").click();
+  await expect(target).toHaveText("78°F");
+  await expect(target).toHaveAttribute("aria-pressed", "true");
+  await expect(duration).toBeHidden();
+  expect((await published(page)).map((call) => call.service)).toEqual([
+    "save_curve",
+    "set_temperature",
+    "hold_curve",
+    "set_temperature",
+    "resume_curve",
+  ]);
+});
+
+test("manual night shutoff keeps an indefinite hold editable while off", async ({
+  page,
+}) => {
+  const duration = holdDuration(page, "Alex");
+  const resume = action(page, "Resume Alex schedule");
+  const target = zone(page).locator(".target");
+  await action(page, "Raise Alex temperature").click();
+  await duration.click();
+  await expect(duration).toHaveAttribute("aria-pressed", "true");
+  await target.click();
+  await expect(target).toHaveAttribute("aria-pressed", "false");
+  await expect(target).toHaveText("69°F");
+  await expect(duration).toHaveAttribute("aria-pressed", "true");
+  await expect(duration).toBeEnabled();
+  await expect(resume).toBeEnabled();
+  await action(page, "Next change").click();
+  await expect(target).toHaveText("69°F");
+  await expect(target).toHaveAttribute("aria-pressed", "false");
+  await resume.click();
+  await expect(duration).toBeHidden();
+  await expect(target).toHaveAttribute("aria-pressed", "false");
+  expect((await published(page)).map(({ service }) => service)).toEqual([
+    "set_temperature",
+    "hold_curve",
+    "turn_off",
+    "resume_curve",
+  ]);
+});
+
+test("the curve button opens the held side by keyboard and regains focus on Escape", async ({
+  page,
+}) => {
+  const edit = action(page, "Alex schedule");
+  await action(page, "Raise Alex temperature").click();
+  await expect(holdDuration(page, "Alex")).toHaveText("Until 1 AM");
+  await expect(edit).toHaveAttribute("data-plan", "left");
+  await edit.press("Enter");
+  await expect(scheduleSwitch(page)).toHaveAccessibleName("Schedule for Alex");
+  await expect(scheduleSwitch(page)).toHaveAccessibleDescription("Until 1 AM");
+  await expect(action(page, "Sam")).toBeEnabled();
+  await page.keyboard.press("Escape");
+  await expect(editor(page)).toBeHidden();
+  await expect(edit).toBeFocused();
+  await expect(holdDuration(page, "Alex")).toHaveText("Until 1 AM");
+  expect((await published(page)).map(({ service }) => service)).toEqual([
+    "set_temperature",
+  ]);
+});
+
+test("each curve button edits its own schedule while timed and indefinite holds stay in effect", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 700 });
+  await page.locator("#scenario").selectOption("holds");
+  const sam = holdDuration(page, "Sam");
+  const alex = holdDuration(page, "Alex");
+  const samTarget = zone(page, "right").locator(".target");
+  const alexTarget = zone(page).locator(".target");
+  await expect(sam).toHaveText("Until 3 PM");
+  await expect(alex).toHaveText("Until I cancel");
+  await openCurve(page, "Sam");
+  await expect(scheduleSwitch(page)).toHaveAccessibleName("Schedule for Sam");
+  await timeInput(page, "Afternoon").fill("16:00");
+  await action(page, "Save").click();
+  await expect(scheduleSwitch(page)).toHaveAccessibleDescription("Until 4 PM");
+  await action(page, "Close schedule").click();
+  await expect(action(page, "Sam schedule")).toBeFocused();
+  await openCurve(page, "Alex");
+  await expect(scheduleSwitch(page)).toHaveAccessibleName("Schedule for Alex");
+  await action(page, "Raise Daytime temperature").click();
+  await action(page, "Save").click();
+  await expect(scheduleSwitch(page)).toHaveAccessibleDescription(
+    "Until I cancel",
+  );
+  await action(page, "Close schedule").click();
+  await expect(action(page, "Alex schedule")).toBeFocused();
+  await expect(sam).toHaveText("Until 4 PM");
+  await expect(alex).toHaveText("Until I cancel");
+  await expect(samTarget).toHaveText("78°F");
+  await expect(alexTarget).toHaveText("68°F");
+  expect((await published(page)).map(({ service }) => service)).toEqual([
+    "save_curve",
+    "save_curve",
+  ]);
+  await action(page, "Next change").click();
+  await expect(page.locator("#demo-time")).toHaveText("4:00 PM");
+  await expect(samTarget).toHaveText("70°F");
+  await expect(sam).toBeHidden();
+  await expect(alex).toHaveText("Until I cancel");
+  await expect(alexTarget).toHaveText("68°F");
+  await action(page, "Resume Alex schedule").click();
+  await expect(alexTarget).toHaveText("73°F");
+});
+
+test("keeps both schedules accessible while manual overrides expire independently", async ({
+  page,
+}) => {
+  await action(page, "Raise Alex temperature").click();
+  await action(page, "Lower Sam temperature").click();
+  await expect(holdDuration(page, "Alex")).toHaveText("Until 1 AM");
+  await expect(holdDuration(page, "Sam")).toHaveText("Until 1:30 AM");
+  await expect(page.locator("[data-plan]:visible")).toHaveCount(2);
+  await openCurve(page, "Sam");
+  await expect(bedSettings(page)).toBeHidden();
+  for (const [name, bedtime, until] of [
+    ["Alex", "22:30", "1 AM"],
+    ["Sam", "22:45", "1:30 AM"],
+  ]) {
+    await action(page, name).click();
+    await expect(scheduleSwitch(page)).toHaveAccessibleName(
+      "Schedule for " + name,
+    );
+    await expect(scheduleSwitch(page)).toBeChecked();
+    await expect(scheduleSwitch(page)).toHaveAccessibleDescription(
+      "Until " + until,
+    );
+    await expect(timeInput(page, "Bedtime")).toHaveValue(bedtime);
+  }
+  await action(page, "Close schedule").click();
+  await expect(action(page, "Resume Alex schedule")).toBeEnabled();
+  await expect(action(page, "Resume Sam schedule")).toBeEnabled();
+  await action(page, "Next change").click();
+  await expect(action(page, "Alex schedule")).toHaveText("69° at 4:30 AM");
+  await expect(zone(page).locator(".target")).toHaveText("66°F");
+  await expect(zone(page, "right").locator(".target")).toHaveText("77°F");
+  await expect(holdDuration(page, "Sam")).toHaveText("Until 1:30 AM");
+  await action(page, "Next change").click();
+  await expect(action(page, "Sam schedule")).toHaveText("76° at 5 AM");
+  await expect(zone(page, "right").locator(".target")).toHaveText("74°F");
+  await openCurve(page, "Sam");
+  await expect(scheduleSwitch(page)).toBeChecked();
+  await expect(scheduleSwitch(page)).toHaveAccessibleDescription("76° at 5 AM");
+  expect((await published(page)).map((call) => call.service)).toEqual([
+    "set_temperature",
+    "set_temperature",
+  ]);
+});
+
+for (const service of ["hold_curve", "resume_curve"]) {
+  test(
+    "keeps both controls in sync when " + service + " fails and is retried",
+    async ({ page }) => {
+      await action(page, "Raise Alex temperature").click();
+      const resume = action(page, "Resume Alex schedule");
+      const duration = holdDuration(page, "Alex");
+      const control = service === "hold_curve" ? duration : resume;
+      await expect(duration).toHaveText("Until 1 AM");
+      await page.evaluate(() => {
+        hass = {
+          ...hass,
+          callService: (domain, service, data) =>
+            new Promise((resolve, reject) => {
+              calls.push({ domain, service, data });
+              window.rejectOverride = () => {
+                hass = { ...hass, callService: simulate };
+                card.hass = hass;
+                reject(new Error("Could not update <schedule>"));
+              };
+            }),
+        };
+        card.hass = hass;
+      });
+      await control.click();
+      await expect(resume).toBeDisabled();
+      await expect(duration).toBeDisabled();
+      await expect(duration).toHaveAttribute("aria-pressed", "false");
+      await page.evaluate(() => update("humidity", "47"));
+      await control.evaluate((button) => button.click());
+      await page.evaluate(() => window.rejectOverride());
+      await expect(page.getByRole("alert")).toHaveText(
+        "Could not update <schedule>",
+      );
+      await expect(resume).toBeEnabled();
+      await expect(duration).toBeEnabled();
+      await expect(duration).toHaveAttribute("aria-pressed", "false");
+      await expect(duration).toHaveText("Until 1 AM");
+      const target = zone(page).locator(".target");
+      await expect(target).toHaveText("69°F");
+      expect(await published(page)).toHaveLength(2);
+      await control.click();
+      if (service === "hold_curve") {
+        await expect(duration).toHaveAttribute("aria-pressed", "true");
+        await expect(duration).toHaveText("Until I cancel");
+        await expect(target).toHaveText("69°F");
+        expect((await published(page))[2].data).toEqual({
+          entity_id: "switch.demo_left_follow_curve",
+          until_cancelled: true,
+        });
+      } else {
+        await expect(action(page, "Alex schedule")).toHaveText("66° at 1 AM");
+        await expect(target).toHaveText("68°F");
+      }
+      await expect(page.getByRole("alert")).toBeHidden();
+      expect((await published(page)).map((call) => call.service)).toEqual([
+        "set_temperature",
+        service,
+        service,
+      ]);
+    },
+  );
+}
 
 test("resumes a running side immediately and re-arms an off side for bedtime", async ({
   page,
 }) => {
   await action(page, "Raise Alex temperature").click();
-  await expect(action(page, "Alex temperature curve")).toContainText(
-    "Hold until 1 AM",
-  );
-  await openCurve(page);
-  await action(page, "Resume").click();
+  await expect(holdDuration(page, "Alex")).toHaveText("Until 1 AM");
+  await expect(action(page, "Alex schedule")).toBeEnabled();
+  await action(page, "Resume Alex schedule").click();
   await expect(zone(page).locator(".target")).toHaveText("68°F");
-  await action(page, "Hold").click();
-  await expect(editor(page)).toContainText("Hold until 1 AM");
-  await action(page, "Skip tonight").click();
-  await expect(editor(page)).toContainText("Skipped tonight");
-  await action(page, "Close curve editor").click();
+  await action(page, "Lower Alex temperature").click();
+  await expect(holdDuration(page, "Alex")).toHaveText("Until 1 AM");
+  await zone(page).locator(".target").click();
+  await expect(page.locator("[data-resume=left]")).toBeHidden();
+  await expect(action(page, "Alex schedule")).toHaveText("Starts at 10:30 PM");
   await action(page, "Next change").click();
   await expect(page.locator("#demo-time")).toHaveText("1:30 AM");
   await expect(zone(page, "right").locator(".target")).toHaveText("74°F");
-  await expect(zone(page).locator(".target")).toHaveText("68°F");
-  await zone(page).locator(".target").click();
+  await expect(zone(page).locator(".target")).toHaveText("67°F");
   await openCurve(page);
   await expect(action(page, "Resume")).toHaveAccessibleDescription(
     "Starts at next bedtime",
   );
   await action(page, "Resume").click();
-  await expect(follow(page)).toHaveAccessibleDescription(
+  await expect(scheduleSwitch(page)).toHaveAccessibleDescription(
     "Starts at 10:30 PM · 68°F",
   );
   await expect(zone(page).locator(".target")).toHaveAttribute(
@@ -1632,8 +3204,7 @@ test("resumes a running side immediately and re-arms an off side for bedtime", a
   expect((await published(page)).map((c) => c.service)).toEqual([
     "set_temperature",
     "resume_curve",
-    "hold_curve",
-    "skip_tonight",
+    "set_temperature",
     "turn_off",
     "resume_curve",
   ]);
@@ -1644,26 +3215,24 @@ test("arms a powered-off side without starting it mid-night", async ({
 }) => {
   await page.setViewportSize({ width: 320, height: 760 });
   await page.locator("#scenario").selectOption("empty");
-  const left = action(page, "Alex temperature curve");
+  const left = action(page, "Alex schedule");
   const power = zone(page).locator(".target");
   await expect(left).toHaveText("Starts at 10:30 PM");
+  await expect(page.locator("[data-resume]:visible")).toHaveCount(0);
   await openCurve(page);
-  await expect(follow(page)).toBeChecked();
-  await expect(action(page, "Hold")).toBeHidden();
-  await follow(page).click();
-  await expect(follow(page)).toHaveAccessibleDescription(
-    "Turns this side on at bedtime",
-  );
+  await expect(scheduleSwitch(page)).toBeChecked();
+  await scheduleSwitch(page).click();
+  await expect(scheduleSwitch(page)).toHaveAccessibleDescription("Off");
   await action(page, "Raise Bedtime temperature").click();
-  await action(page, "Save curve").click();
-  await follow(page).click();
-  await expect(follow(page)).toHaveAccessibleDescription(
+  await action(page, "Save").click();
+  await scheduleSwitch(page).click();
+  await expect(scheduleSwitch(page)).toHaveAccessibleDescription(
     "Starts at 10:30 PM · 69°F",
   );
   await expect(editor(page).locator(".point[aria-current=time]")).toHaveCount(
     0,
   );
-  await action(page, "Close curve editor").click();
+  await action(page, "Close schedule").click();
   await expect(power).toHaveAttribute("aria-pressed", "false");
   await expect(power).toHaveText("68°F");
   await action(page, "Next change").click();
@@ -1685,16 +3254,13 @@ test("arms a powered-off side without starting it mid-night", async ({
   ]);
 });
 
-test("skips an upcoming start without powering either side", async ({
-  page,
-}) => {
+test("starts each side at its own bedtime after an edit", async ({ page }) => {
   await page.locator("#scenario").selectOption("empty");
   await openCurve(page);
-  await timeInput(page, "Bedtime").fill("23:10");
-  await action(page, "Save curve").click();
-  await action(page, "Skip tonight").click();
-  await expect(editor(page)).toContainText("Skipped tonight");
-  await action(page, "Close curve editor").click();
+  await timeInput(page, "Bedtime").fill("22:55");
+  await action(page, "Save").click();
+  await action(page, "Close schedule").click();
+  await expect(action(page, "Alex schedule")).toHaveText("Starts at 10:55 PM");
   await action(page, "Next change").click();
   await expect(page.locator("#demo-time")).toHaveAttribute(
     "datetime",
@@ -1711,7 +3277,7 @@ test("skips an upcoming start without powering either side", async ({
   await action(page, "Next change").click();
   await expect(page.locator("#demo-time")).toHaveAttribute(
     "datetime",
-    "2026-01-02T23:10:00.000Z",
+    "2026-01-02T22:55:00.000Z",
   );
   await expect(zone(page).locator(".target")).toHaveAttribute(
     "aria-pressed",
@@ -1725,14 +3291,18 @@ test("starts both due sides together and respects a manual night shutdown", asyn
   await page.locator("#scenario").selectOption("empty");
   await openCurve(page, "Sam");
   await timeInput(page, "Bedtime").fill("22:30");
-  await action(page, "Save curve").click();
-  await action(page, "Close curve editor").click();
+  await action(page, "Save").click();
+  await action(page, "Close schedule").click();
   await action(page, "Next change").click();
   await expect(page.locator(".target[aria-pressed=true]")).toHaveCount(2);
   await action(page, "Alex power, target 68°F").click();
-  await expect(action(page, "Alex temperature curve")).toHaveText(
-    "Skipped tonight",
-  );
+  await expect(action(page, "Alex schedule")).toHaveText("Starts at 10:30 PM");
+  // Editing Bedtime past midnight still leaves this night off.
+  await openCurve(page);
+  await timeInput(page, "Bedtime").fill("00:05");
+  await action(page, "Save").click();
+  await action(page, "Close schedule").click();
+  await expect(action(page, "Alex schedule")).toHaveText("Starts at 12:05 AM");
   await action(page, "Next change").click();
   await expect(page.locator("#demo-time")).toHaveText("1:30 AM");
   await expect(zone(page).locator(".target")).toHaveAttribute(
@@ -1740,6 +3310,11 @@ test("starts both due sides together and respects a manual night shutdown", asyn
     "false",
   );
   await expect(zone(page, "right").locator(".target")).toHaveText("74°F");
+  await action(page, "Alex power, target 68°F").click();
+  await expect(action(page, "Alex schedule")).toHaveText("Until bedtime");
+  await expect(page.locator("[data-resume=left]")).toBeHidden();
+  await openCurve(page);
+  await expect(action(page, "Resume")).toBeEnabled();
 });
 
 test("shows a pending start until the hub confirms power", async ({ page }) => {
@@ -1752,7 +3327,8 @@ test("shows a pending start until the hub confirms power", async ({ page }) => {
       next_temperature: null,
     });
   });
-  await expect(action(page, "Sam temperature curve")).toHaveText("Starting…");
+  await expect(action(page, "Sam schedule")).toHaveText("Starting…");
+  await expect(page.locator("[data-resume=right]")).toBeHidden();
   await openCurve(page, "Sam");
   await expect(editor(page)).toContainText("Starting…");
   expect(await published(page)).toEqual([]);
@@ -1770,7 +3346,7 @@ test("keeps legacy off-side behavior when the hub cannot schedule starts", async
       next_temperature: null,
     }),
   );
-  await expect(action(page, "Sam temperature curve")).toHaveText("Schedule");
+  await expect(action(page, "Sam schedule")).toHaveText("Schedule");
   await openCurve(page, "Sam");
   await expect(editor(page)).toContainText("Waiting for power");
   await page.evaluate(() =>
@@ -1783,7 +3359,7 @@ test("keeps legacy off-side behavior when the hub cannot schedule starts", async
 test("opens a paused schedule without starting it and reflects a resume", async ({
   page,
 }) => {
-  const schedule = action(page, "Alex temperature curve");
+  const schedule = action(page, "Alex schedule");
   await page.evaluate(() =>
     update("left_curve_phase", "none", {
       status: "paused",
@@ -1793,12 +3369,13 @@ test("opens a paused schedule without starting it and reflects a resume", async 
     }),
   );
   await expect(schedule).toHaveText("Schedule");
+  await expect(page.locator("[data-resume=left]")).toBeHidden();
   await expect(schedule).toHaveAccessibleDescription(
     "Resume to run this schedule",
   );
   await expect(schedule.locator(".mini")).toBeVisible();
   await openCurve(page);
-  await expect(follow(page)).toBeChecked();
+  await expect(scheduleSwitch(page)).toBeChecked();
   await expect(editor(page).locator(".when")).toHaveText(
     "Resume to run this schedule",
   );
@@ -1806,7 +3383,7 @@ test("opens a paused schedule without starting it and reflects a resume", async 
   expect(await published(page)).toEqual([]);
   await action(page, "Resume").click();
   await expect(action(page, "Resume")).toBeHidden();
-  await action(page, "Close curve editor").click();
+  await action(page, "Close schedule").click();
   await expect(schedule).toHaveText("66° at 1 AM");
   expect((await published(page)).map((c) => c.service)).toEqual([
     "resume_curve",
@@ -1821,24 +3398,24 @@ test("re-arms a paused side only after the hub is safe and keeps power off", asy
     update("right_curve_phase", "none", { status: "paused", next_at: null });
     update("check_water", "on");
   });
-  const schedule = action(page, "Sam temperature curve");
+  const schedule = action(page, "Sam schedule");
   await expect(schedule).toHaveText("Schedule");
   await expect(schedule).toHaveAccessibleDescription(
     "Check water before resuming",
   );
   await openCurve(page, "Sam");
-  await expect(follow(page)).toHaveAccessibleDescription(
+  await expect(scheduleSwitch(page)).toHaveAccessibleDescription(
     "Check water before resuming",
   );
   await expect(action(page, "Resume")).toBeDisabled();
   await page.evaluate(() => update("check_water", "off"));
-  await expect(follow(page)).toHaveAccessibleDescription(
+  await expect(scheduleSwitch(page)).toHaveAccessibleDescription(
     "Resume to run this schedule",
   );
   await expect(action(page, "Resume")).toBeEnabled();
   expect(await published(page)).toEqual([]);
   await action(page, "Resume").click();
-  await expect(follow(page)).toHaveAccessibleDescription(
+  await expect(scheduleSwitch(page)).toHaveAccessibleDescription(
     "Starts at 10:45 PM · 78°F",
   );
   await expect(zone(page, "right").locator(".target")).toHaveAttribute(
@@ -1850,35 +3427,27 @@ test("re-arms a paused side only after the hub is safe and keeps power off", asy
   ]);
 });
 
-test("curve options adjust the whole night and the next change applies automatically", async ({
+test("applies one edited point automatically without shifting other points", async ({
   page,
 }) => {
   await openCurve(page);
-  await action(page, "Curve options").click();
-  const options = editor(page).locator("#curve-settings");
-  await expect(options.getByRole("button")).toHaveCount(5);
-  for (const name of [
-    "15 minutes earlier",
-    "15 minutes later",
-    "Cooler all night",
-    "Warmer all night",
-    "Copy from Sam",
-  ]) {
-    await expect(action(options, name)).toBeVisible();
-  }
-  await action(options, "15 minutes later").click();
-  await action(options, "Warmer all night").click();
-  await expect(timeInput(page, "Daytime")).toHaveValue("09:15");
-  await expect(degree(page, "Daytime")).toHaveValue("73");
-  await action(page, "Save curve").click();
-  await action(page, "Close curve editor").click();
-  const left = action(page, "Alex temperature curve");
+  await expect(
+    editor(page).locator("[data-shift], [data-temp], #curve-settings"),
+  ).toHaveCount(0);
+  await expect(action(page, "Copy from Sam")).toBeVisible();
+  await timeInput(page, "Early night").fill("01:15");
+  await action(page, "Raise Early night temperature").click();
+  await expect(timeInput(page, "Daytime")).toHaveValue("09:00");
+  await expect(degree(page, "Daytime")).toHaveValue("72");
+  await action(page, "Save").click();
+  await action(page, "Close schedule").click();
+  const left = action(page, "Alex schedule");
   await expect(left).toContainText("67° at 1:15 AM");
   await expect(zone(page).locator(".target")).toHaveText("68°F");
   await action(page, "Next change").click();
   await expect(page.locator("#demo-time")).toHaveText("1:15 AM");
   await expect(zone(page).locator(".target")).toHaveText("67°F");
-  await expect(left).toContainText("70° at 4:45 AM");
+  await expect(left).toContainText("69° at 4:30 AM");
   expect(await published(page)).toEqual([
     {
       domain: "orion_sleep_local",
@@ -1894,7 +3463,7 @@ test("curve options adjust the whole night and the next change applies automatic
   ]);
 });
 
-test("uses whole Celsius degrees for new curves, controls and gradual changes", async ({
+test("uses whole Celsius steps for new curves and honors existing gradual changes", async ({
   page,
 }) => {
   await page.locator("#scenario").selectOption("new");
@@ -1907,33 +3476,31 @@ test("uses whole Celsius degrees for new curves, controls and gradual changes", 
   for (const value of ["25.5", "25.1"]) {
     await early.fill(value);
     await expect(early).toHaveAttribute("aria-invalid", "true");
-    await expect(action(page, "Save curve")).toBeDisabled();
+    await expect(action(page, "Save")).toBeDisabled();
   }
   await early.fill("26");
   await action(page, "Lower Early night temperature").click();
   await expect(early).toHaveValue("25");
   await editor(page)
-    .getByRole("slider", { name: "Early night curve point" })
+    .getByRole("slider", { name: "Early night schedule point" })
     .press("ArrowDown");
   await expect(early).toHaveValue("24");
-  await action(page, "Gradual").click();
-  await action(page, "Curve options").click();
-  const warmer = action(page, "Warmer all night");
-  const cooler = action(page, "Cooler all night");
-  await expect(warmer).toHaveText("+1°");
-  await expect(cooler).toHaveText("−1°");
-  await warmer.click();
-  await expect(early).toHaveValue("25");
+  await action(page, "Raise Daytime temperature").click();
+  await expect(early).toHaveValue("24");
   await expect(degree(page, "Daytime")).toHaveValue("27");
-  await cooler.click();
-  await action(page, "Save curve").click();
+  await action(page, "Lower Daytime temperature").click();
+  await action(page, "Save").click();
   const saved = (await published(page))[0].data;
   expect(saved.unit).toBe("°C");
+  expect(saved.mode).toBe("steps");
   expect(saved.points.map((p) => p.temperature)).toEqual([26, 24, 26, 26, 26]);
-  await follow(page).click();
-  await action(page, "Close curve editor").click();
+  await scheduleSwitch(page).click();
+  await action(page, "Close schedule").click();
   const target = zone(page).locator(".target");
   await expect(target).toHaveText("26°C");
+  await expect(action(page, "Alex schedule")).toHaveText("24° at 1 AM");
+  await loadLegacyGradual(page);
+  await expect(action(page, "Alex schedule")).toHaveText("25° at 11:45 PM");
   await action(page, "Next change").click();
   await expect(page.locator("#demo-time")).toHaveText("11:45 PM");
   await expect(target).toHaveText("25°C");
@@ -1962,27 +3529,23 @@ test("rounds existing Celsius half degrees up, including on a time-only save", a
       next_temperature: targets[1],
     });
   });
-  await expect(action(page, "Alex temperature curve")).toContainText(
-    "19° at 1 AM",
-  );
+  await expect(action(page, "Alex schedule")).toContainText("19° at 1 AM");
   await openCurve(page);
   await expect(degree(page, "Bedtime")).toHaveValue("21");
   await expect(degree(page, "Early night")).toHaveValue("19");
   await expect(degree(page, "Daytime")).toHaveValue("23");
   expect(await published(page)).toEqual([]);
   await timeInput(page, "Early night").fill("01:10");
-  await action(page, "Save curve").click();
+  await action(page, "Save").click();
   const before = (await published(page))[0].data;
   expect(before.unit).toBe("°C");
   expect(before.points[1].time).toBe("01:10");
   expect(before.points.map((p) => p.temperature)).toEqual([21, 19, 21, 23, 23]);
   await action(page, "Raise Early night temperature").click();
   await expect(degree(page, "Early night")).toHaveValue("20");
-  await action(page, "Curve options").click();
-  await action(page, "Cooler all night").click();
-  await action(page, "Save curve").click();
+  await action(page, "Save").click();
   const after = (await published(page))[1].data;
-  expect(after.points.map((p) => p.temperature)).toEqual([20, 19, 20, 22, 22]);
+  expect(after.points.map((p) => p.temperature)).toEqual([21, 20, 21, 23, 23]);
 });
 
 test("editing the Daytime time in another unit preserves all five temperatures", async ({
@@ -1992,7 +3555,7 @@ test("editing the Daytime time in another unit preserves all five temperatures",
   await openCurve(page, "Sam");
   await expect(degree(page, "Daytime")).toHaveValue("22");
   await timeInput(page, "Daytime").fill("10:30");
-  await action(page, "Save curve").click();
+  await action(page, "Save").click();
   const saved = (await published(page))[0].data;
   expect(saved.unit).toBe("°F");
   expect(saved.points.map((p) => p.temperature)).toEqual([78, 74, 76, 80, 72]);
@@ -2006,13 +3569,13 @@ test("time-only edits preserve source temperatures across display unit changes",
   await openCurve(page);
   await expect(degree(page, "Early night")).toHaveValue("19");
   await timeInput(page, "Early night").fill("01:10");
-  await action(page, "Save curve").click();
+  await action(page, "Save").click();
   const before = (await published(page))[0].data;
   expect(before.unit).toBe("°F");
   expect(before.points[1]).toEqual({ time: "01:10", temperature: 66 });
   await action(page, "Raise Early night temperature").click();
   await expect(degree(page, "Early night")).toHaveValue("20");
-  await action(page, "Save curve").click();
+  await action(page, "Save").click();
   const after = (await published(page))[1].data;
   expect(after.unit).toBe("°C");
   expect(after.points.map((p) => p.temperature)).toEqual([20, 20, 21, 23, 22]);
@@ -2036,12 +3599,12 @@ test("surfaces rejected saves, keeps a retryable draft, and resists duplicate su
     };
     card.hass = hass;
   });
-  await action(page, "Save curve").click();
+  await action(page, "Save").click();
   await expect(action(page, "Saving…")).toBeDisabled();
-  await expect(action(page, "Close curve editor")).toBeDisabled();
+  await expect(action(page, "Close schedule")).toBeDisabled();
   await page.evaluate(() => window.rejectCurve());
   await expect(editor(page)).toContainText("Curve write failed <i>retry</i>");
-  await expect(action(page, "Save curve")).toBeEnabled();
+  await expect(action(page, "Save")).toBeEnabled();
   await expect(degree(page, "Wake-up")).toHaveValue("75");
   expect(await published(page)).toHaveLength(1);
 });
@@ -2049,7 +3612,7 @@ test("surfaces rejected saves, keeps a retryable draft, and resists duplicate su
 test("reports reconnecting until the backend catches up without issuing a command", async ({
   page,
 }) => {
-  const left = action(page, "Alex temperature curve");
+  const left = action(page, "Alex schedule");
   await page.evaluate(() =>
     update("left_curve_phase", "none", {
       status: "reconnecting",
@@ -2057,10 +3620,12 @@ test("reports reconnecting until the backend catches up without issuing a comman
     }),
   );
   await expect(left).toHaveText("Reconnecting…");
+  await expect(page.locator("[data-resume=left]")).toBeHidden();
   await openCurve(page);
-  await expect(follow(page)).toHaveAccessibleDescription("Reconnecting…");
+  await expect(scheduleSwitch(page)).toHaveAccessibleDescription(
+    "Reconnecting…",
+  );
   await expect(action(page, "Resume")).toBeHidden();
-  await expect(action(page, "Hold")).toBeHidden();
   await page.evaluate(() => {
     update("left", "heat_cool", { temperature: 66 });
     update("left_curve_phase", "early_night", {
@@ -2071,23 +3636,25 @@ test("reports reconnecting until the backend catches up without issuing a comman
       next_at: "2026-01-02T04:30:00.000Z",
     });
   });
-  await expect(follow(page)).toHaveAccessibleDescription("69° at 4:30 AM");
-  await expect(action(page, "Hold")).toBeEnabled();
+  await expect(scheduleSwitch(page)).toHaveAccessibleDescription(
+    "69° at 4:30 AM",
+  );
+  await action(page, "Close schedule").click();
+  await expect(action(page, "Alex schedule")).toBeEnabled();
   await expect(zone(page).locator(".target")).toHaveText("66°F");
   expect(await published(page)).toEqual([]);
 });
 
-test("keeps overrides visible and allows skipping or disabling Follow during an outage", async ({
+test("shows manual overrides and allows disabling the schedule during an outage", async ({
   page,
 }) => {
   await page.locator("#scenario").selectOption("offline");
   await openCurve(page);
-  await expect(follow(page)).toBeChecked();
-  await expect(follow(page)).toHaveAccessibleDescription("Reconnecting…");
+  await expect(scheduleSwitch(page)).toBeChecked();
+  await expect(scheduleSwitch(page)).toHaveAccessibleDescription(
+    "Reconnecting…",
+  );
   await expect(action(page, "Resume")).toBeHidden();
-  await action(page, "Skip tonight").click();
-  await expect(follow(page)).toHaveAccessibleDescription("Skipped tonight");
-  await expect(action(page, "Resume")).toBeDisabled();
   await action(page, "Sam").click();
   await page.evaluate(() =>
     update("right_curve_phase", "bedtime", {
@@ -2095,25 +3662,36 @@ test("keeps overrides visible and allows skipping or disabling Follow during an 
       next_at: "2026-01-02T01:30:00.000Z",
     }),
   );
-  await expect(follow(page)).toHaveAccessibleDescription("Hold until 1:30 AM");
+  await expect(scheduleSwitch(page)).toHaveAccessibleDescription(
+    "Until 1:30 AM",
+  );
+  await action(page, "Close schedule").click();
+  await expect(action(page, "Sam schedule")).toBeEnabled();
+  await expect(holdDuration(page, "Sam")).toHaveText("Until 1:30 AM");
+  await expect(action(page, "Resume Sam schedule")).toBeDisabled();
+  await expect(holdDuration(page, "Sam")).toBeDisabled();
+  await expect(page.locator("[data-resume]:visible:enabled")).toHaveCount(0);
+  await openCurve(page, "Sam");
+  await expect(scheduleSwitch(page)).toHaveAccessibleDescription(
+    "Until 1:30 AM",
+  );
   await page.evaluate(() =>
     update("right_curve_phase", "none", {
       status: "reconnecting",
       next_at: null,
     }),
   );
-  await expect(follow(page)).toHaveAccessibleDescription("Reconnecting…");
-  await follow(page).click();
-  await expect(follow(page)).not.toBeChecked();
-  await expect(follow(page)).toBeDisabled();
-  await action(page, "Close curve editor").click();
-  await expect(action(page, "Alex temperature curve")).toHaveText(
-    "Skipped tonight",
+  await expect(scheduleSwitch(page)).toHaveAccessibleDescription(
+    "Reconnecting…",
   );
-  await expect(action(page, "Sam temperature curve")).toHaveText("Schedule");
+  await scheduleSwitch(page).click();
+  await expect(scheduleSwitch(page)).not.toBeChecked();
+  await expect(scheduleSwitch(page)).toBeDisabled();
+  await action(page, "Close schedule").click();
+  await expect(action(page, "Alex schedule")).toHaveText("Reconnecting…");
+  await expect(action(page, "Sam schedule")).toHaveText("Schedule");
   await expect(action(page, "Next change")).toBeDisabled();
   expect((await published(page)).map(({ service }) => service)).toEqual([
-    "skip_tonight",
     "turn_off",
   ]);
 });
@@ -2126,26 +3704,81 @@ test("remains editable while bed is offline and handles a disabled side sensor",
   await expect(editor(page)).toContainText("Reconnecting…");
   await expect(action(page, "Resume")).toBeHidden();
   await action(page, "Raise Early night temperature").click();
-  await action(page, "Save curve").click();
+  await action(page, "Save").click();
   expect((await published(page)).map((c) => c.service)).toEqual(["save_curve"]);
   await page.evaluate(() => update("left_curve_phase", "unavailable"));
   await expect(editor(page)).toBeHidden();
-  await expect(action(page, "Alex temperature curve")).toBeHidden();
+  await expect(action(page, "Alex schedule")).toBeHidden();
   await openCurve(page, "Sam");
   await expect(action(page, "Alex")).toBeDisabled();
+});
+
+test("keeps 24 point controls usable on a narrow screen", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await openCurve(page);
+  const dialog = editor(page);
+  const add = action(page, "Add point");
+  for (let i = 0; i < 19; i++) await add.click();
+  await expect(dialog.locator(".point")).toHaveCount(24);
+  await expect(dialog.getByRole("textbox", { name: / name$/ })).toHaveCount(19);
+  await expect(add).toBeDisabled();
+  await pointName(page, "Point 19").fill("x".repeat(33));
+  await expect(action(page, "Save")).toBeDisabled();
+  const name = "A very long overnight point name";
+  await renamePoint(page, "Point 19", name);
+  expect(
+    await dialog.evaluate((el) => el.scrollWidth - el.clientWidth),
+  ).toBeLessThanOrEqual(1);
+  await action(page, "Save").click();
+  await action(page, "Close schedule").click();
+  await openCurve(page);
+  await expect(dialog.getByRole("slider")).toHaveCount(24);
+  await action(page, "Remove " + name).click();
+  await expect(add).toBeEnabled();
+  await expect(dialog.locator(".point")).toHaveCount(23);
 });
 
 test("keeps the complete curve editor usable at narrow widths and breakpoints", async ({
   page,
 }) => {
   await page.locator("#unit").selectOption("°C");
-  for (const width of [320, 360, 375, 412, 700]) {
+  for (const width of [320, 338, 355, 360, 375, 412, 700]) {
     await page.setViewportSize({ width, height: width === 320 ? 600 : 840 });
     await openCurve(page, "Sam");
     await expect(editor(page).getByRole("slider")).toHaveCount(5);
     const issues = await editor(page).evaluate((el) => {
       const result = [];
       if (el.scrollWidth > el.clientWidth + 1) result.push("width");
+      for (const key of el.querySelectorAll(".power-key")) {
+        const name = key.previousElementSibling.getBoundingClientRect();
+        const badge = key.getBoundingClientRect();
+        const row = key.closest(".point");
+        const label = row.querySelector(".point-name").getBoundingClientRect();
+        const time = row
+          .querySelector("input[type=time]")
+          .getBoundingClientRect();
+        const target = row
+          .querySelector("input[type=number]")
+          .getBoundingClientRect();
+        const note = row.querySelector("small")?.getBoundingClientRect();
+        if (
+          note &&
+          (note.height > name.height ||
+            note.top < name.bottom ||
+            note.right > time.left ||
+            Math.abs(note.left - name.left) > 1)
+        )
+          result.push("Daytime note placement");
+        const center = (box) => box.top + box.height / 2;
+        if (
+          badge.left <= name.right ||
+          badge.right >= time.left ||
+          Math.abs(center(badge) - center(name)) > 1 ||
+          Math.abs(center(label) - center(time)) > 1 ||
+          Math.abs(center(target) - center(time)) > 1
+        )
+          result.push(key.textContent + " alignment");
+      }
       for (const field of el.querySelectorAll("input,button,.knot")) {
         const b = field.getBoundingClientRect();
         if (!b.height) continue;
@@ -2155,9 +3788,9 @@ test("keeps the complete curve editor usable at narrow widths and breakpoints", 
       return result;
     });
     expect(issues, String(width)).toEqual([]);
-    await action(page, "Curve options").click();
-    await action(page, "Warmer all night").click();
-    await action(page, "Save curve").click();
-    await action(page, "Close curve editor").click();
+    await expect(action(page, "Copy from Alex")).toBeVisible();
+    await action(page, "Raise Early night temperature").click();
+    await action(page, "Save").click();
+    await action(page, "Close schedule").click();
   }
 });

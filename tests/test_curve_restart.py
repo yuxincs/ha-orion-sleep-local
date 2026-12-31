@@ -271,7 +271,7 @@ async def test_hold_survives_until_named_phase(hub, curves, advance, source):
     assert hub.commands == [*expected, "SET LEFT 20"]
 
 
-async def test_expired_hold_does_not_clear_the_other_sides_skip(
+async def test_expired_hold_respects_the_other_sides_manual_shutoff(
     hub, curves, freezer, advance
 ):
     hub.raw["tec"]["right"].update(control_enabled=True, setpoint=22)
@@ -279,35 +279,49 @@ async def test_expired_hold_does_not_clear_the_other_sides_skip(
     await start(curves)
     await start(curves, side="right")
     await curves.control("left", "hold")
-    await curves.control("right", "skip")
+    await hub.call("climate", "right", "turn_off")
     restored = await _reload(hub, report=False)
     freezer.tick(timedelta(seconds=65))  # Miss the end of the hold.
     await _report(hub)
-    assert not hub.commands
+    assert hub.commands == ["CLEAR RIGHT"]
     assert restored.view("left").attributes["status"] == "following"
     assert restored.view("left").next_at == BEDTIME + timedelta(seconds=120)
     assert restored.view("right").attributes["status"] == "skipped"
     assert restored.view("right").next_at == TOMORROW
     await advance(55)
-    assert hub.commands == ["SET LEFT 21"]
+    assert hub.commands == ["CLEAR RIGHT", "SET LEFT 21"]
 
 
-async def test_skip_tonight_before_bedtime_still_blocks_start(hub, idle, advance):
+async def _save_legacy_skip(hub, idle):
+    """Simulate an upcoming night skipped by an older integration version."""
     await arm(idle)
-    await idle.control("left", "skip")
-    restored = await _reload(hub)
+    entry = hub.entry
+    assert await hub.hass.config_entries.async_unload(entry.entry_id)
+    saved = entry.options["temperature_curves"]
+    left = {
+        **saved["left"],
+        "skip_until": (TOMORROW + timedelta(minutes=1)).isoformat(),
+    }
+    hub.hass.config_entries.async_update_entry(
+        entry, options={**entry.options, "temperature_curves": {**saved, "left": left}}
+    )
+
+
+async def test_legacy_skip_before_bedtime_still_blocks_start(hass, hub, idle, advance):
+    await _save_legacy_skip(hub, idle)
+    assert await hass.config_entries.async_setup(hub.entry.entry_id)
+    await _report(hub)
+    restored = hub.entry.runtime_data.curves
     await advance(60)
     assert not hub.commands
     assert restored.view("left").attributes["status"] == "skipped"
     assert restored.view("left").next_at == TOMORROW + timedelta(minutes=1)
 
 
-async def test_skip_expiring_while_unloaded_does_not_replay_bedtime(
+async def test_legacy_skip_expiring_while_unloaded_does_not_replay_bedtime(
     hass, hub, idle, freezer
 ):
-    await arm(idle)
-    await idle.control("left", "skip")
-    assert await hass.config_entries.async_unload(hub.entry.entry_id)
+    await _save_legacy_skip(hub, idle)
     freezer.move_to(TOMORROW + timedelta(seconds=65))
     assert await hass.config_entries.async_setup(hub.entry.entry_id)
     await _report(hub)
@@ -329,17 +343,18 @@ async def test_follow_can_be_disabled_before_first_status(hub, idle, advance):
     assert restarted.view("left").attributes["status"] == "off"
 
 
-@pytest.mark.parametrize("manual_off", [False, True])
-async def test_skip_expires_at_original_bedtime(hub, curves, advance, manual_off):
+@pytest.mark.parametrize("via_ha", [False, True])
+async def test_manual_stop_expires_at_original_bedtime(hub, curves, advance, via_ha):
     # Start in Late night with the next bedtime only three minutes away.
     await start(
         curves, mode="steps", points=((3, 19), (4, 20), (5, 22), (1, 23), (2, 22))
     )
-    if manual_off:
+    if via_ha:
         await hub.call("climate", "left", "turn_off")
     else:
-        await curves.control("left", "skip")
-    expected = ["CLEAR LEFT"] if manual_off else []
+        hub.raw["tec"]["left"]["control_enabled"] = False
+        await _report(hub)
+    expected = ["CLEAR LEFT"] if via_ha else []
     restored = await _reload(hub)
     assert restored.view("left").attributes["status"] == "skipped"
     assert restored.view("left").next_at == BEDTIME + timedelta(minutes=3)

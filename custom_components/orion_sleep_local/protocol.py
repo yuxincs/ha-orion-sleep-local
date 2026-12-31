@@ -40,6 +40,10 @@ class Zone:
     temperature: float | None
     report: Report = field(compare=False)
 
+    def matches_target(self, expected: float) -> bool:
+        """Compare a reported setpoint to within half a wire increment."""
+        return self.target is not None and abs(self.target - expected) <= 0.005001
+
 
 @dataclass(frozen=True, slots=True)
 class Status:
@@ -58,6 +62,10 @@ class Status:
     safety_ok: bool | None
     check_water: bool | None
     uptime_ms: int | None = field(compare=False)
+
+    def is_off(self, side: str) -> bool:
+        """Shared power can be off even when a zone is still enabled."""
+        return self.zones[side].enabled is False or self.system == "SYSTEM_OFF"
 
 
 def _object(value: Any) -> dict[str, Any]:

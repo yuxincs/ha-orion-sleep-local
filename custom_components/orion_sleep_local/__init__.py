@@ -1,19 +1,17 @@
 """Orion Sleep Local."""
 
-import probatio as vol
 from homeassistant.components import frontend
 from homeassistant.components.http import StaticPathConfig
-from homeassistant.const import ATTR_DEVICE_ID, Platform
-from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.const import Platform
+from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryError
 from homeassistant.helpers import config_validation as cv
-from homeassistant.helpers import service
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.loader import async_get_loaded_integration
 from homeassistant.setup import async_when_setup
 
 from . import curve_services
-from .const import CONF_SERIAL, DOMAIN, MAX_TEMP_C, MIN_TEMP_C
+from .const import CONF_SERIAL, DOMAIN
 from .coordinator import OrionConfigEntry, OrionCoordinator
 from .protocol import SERIAL
 
@@ -27,7 +25,6 @@ PLATFORMS = (
 )
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 _CARD = "orion-sleep-card.js"
-_TEMPERATURE = vol.All(vol.Coerce(float), vol.Range(min=MIN_TEMP_C, max=MAX_TEMP_C))
 
 
 async def _async_register_card(hass: HomeAssistant, _component: str) -> None:
@@ -40,31 +37,9 @@ async def _async_register_card(hass: HomeAssistant, _component: str) -> None:
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
-    """Register the actions and optional dashboard card once for all beds."""
+    """Register curve actions and the optional dashboard card once for all beds."""
     async_when_setup(hass, frontend.DOMAIN, _async_register_card)
     curve_services.async_setup(hass)
-
-    async def set_temperatures(call: ServiceCall) -> None:
-        _, entry = service.async_get_device_and_config_entry(
-            hass, DOMAIN, call.data[ATTR_DEVICE_ID]
-        )
-        left = call.data["left"]
-        await entry.runtime_data.set_targets(
-            {"left": left, "right": call.data.get("right", left)}
-        )
-
-    hass.services.async_register(
-        DOMAIN,
-        "set_temperatures",
-        set_temperatures,
-        schema=vol.Schema(
-            {
-                vol.Required(ATTR_DEVICE_ID): cv.string,
-                vol.Required("left"): _TEMPERATURE,
-                vol.Optional("right"): _TEMPERATURE,
-            }
-        ),
-    )
     return True
 
 

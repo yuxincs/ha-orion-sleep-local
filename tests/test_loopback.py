@@ -238,6 +238,40 @@ async def test_reload_holds_until_next_phase_on_mqtt(
         assert restored.view("left").phase == "early_night"
 
 
+async def test_next_start_waits_for_power_then_confirms_each_step(hass, loopback):
+    """Editing an off side must complete without publishing anything."""
+    _, hub, left = loopback
+    async with asyncio.timeout(5):
+        await _report_until_ready(hass, hub, left, running=False)
+        await hass.services.async_call(
+            "climate",
+            "set_temperature",
+            {"entity_id": left, "temperature": 26},
+            blocking=True,
+        )
+        assert hass.states.get(left).state == "off"
+        assert hass.states.get(left).attributes["temperature"] == 26
+        assert not len(hub.messages)
+        async with asyncio.TaskGroup() as group:
+            task = group.create_task(
+                hass.services.async_call(
+                    "climate", "turn_on", {"entity_id": left}, blocking=True
+                )
+            )
+            for payload, running in ((b"SET LEFT 26", False), (b"SYSTEM ON", True)):
+                command = await anext(hub.messages)
+                assert command.payload == payload
+                assert command.qos == 1 and not command.retain
+                assert not task.done()
+                assert hass.states.get(left).attributes["target_status"] == "pending"
+                await hub.publish(
+                    "orion/SIM123/out", _status(26, running=running), qos=1
+                )
+        assert hass.states.get(left).state == "heat_cool"
+        assert hass.states.get(left).attributes["target_status"] == "reported"
+        assert not len(hub.messages)
+
+
 async def test_bedtime_round_trip(hass: HomeAssistant, loopback) -> None:
     """Both steps of a scheduled start use unretained QoS 0 on the wire."""
     entry, hub, left = loopback
@@ -313,10 +347,10 @@ async def test_occupancy_power_round_trip(hass: HomeAssistant, loopback, monkeyp
 
 
 @pytest.mark.freeze_time(BEDTIME - timedelta(seconds=10), tick=True)
-async def test_empty_bed_applies_fifth_point_before_shutoff(
+async def test_named_point_then_daytime_shutoff_on_departure(
     hass: HomeAssistant, loopback, freezer
 ):
-    """Apply the last point on departure and never restart an already cleared pad."""
+    """A single per-side CLEAR cancels the final custom point and the deadline."""
     entry, hub, left = loopback
     bed = entry.runtime_data
     await hass.config.async_set_time_zone("UTC")
@@ -348,18 +382,30 @@ async def test_empty_bed_applies_fifth_point_before_shutoff(
     async with asyncio.timeout(5):
         await _report_until_ready(hass, hub, left, running=True)
         await report(25.5)
-        await start(
-            bed.curves,
-            mode="steps",
-            points=((0, 19), (1, 20), (2, 21), (3, 23), (4, 22)),
+        await bed.curves.save(
+            "left",
+            {
+                "mode": "steps",
+                "unit": "°C",
+                "points": [
+                    {"time": "22:00", "temperature": 19},
+                    {"time": "22:01", "temperature": 20},
+                    {"time": "22:02", "temperature": 18, "name": "Deep sleep"},
+                    {"time": "22:03", "temperature": 21},
+                    {"time": "22:04", "temperature": 23},
+                    {"time": "22:05", "temperature": 26, "name": "Snooze"},
+                    {"time": "22:06", "temperature": 22},
+                ],
+            },
         )
+        await bed.curves.control("left", "start")
 
-    # Keep both sensors live while HA fires the first four scheduled points.
-    for second in range(0, 181, 10):
+    # Keep both sensors live through the custom point and Wake-up.
+    for second in range(0, 241, 10):
         freezer.tick(10)
         async_fire_time_changed_exact(hass)
         async with asyncio.timeout(5):
-            target = (19, 20, 21, 23)[second // 60]
+            target = (19, 20, 18, 21, 23)[second // 60]
             if second % 60 == 0:
                 await expect_command(f"SET LEFT {target}".encode())
             await report(target)
@@ -368,20 +414,22 @@ async def test_empty_bed_applies_fifth_point_before_shutoff(
     async with asyncio.timeout(5):
         assert hass.states.get(left).attributes["temperature"] == 23
         await report(23, occupied=False)
-        await expect_command(b"SET LEFT 22")
-        await report(22, occupied=False)
-        await hass.async_block_till_done()
+        await expect_command(b"CLEAR LEFT")
         assert hass.states.get(left).state == "heat_cool"
+        assert hass.states.get(left).attributes["temperature"] == 23
+        await report(23, occupied=False, enabled=False)
+        await hass.async_block_till_done()
+        assert hass.states.get(left).state == "off"
+        assert hass.states.get(left).attributes["target_status"] == "saved"
         assert hass.states.get(left).attributes["temperature"] == 22
+        assert bed.data.zones["left"].target == 23
 
-    # Confirm automatic shutoff after 30 s and cross the latest time still off.
-    for second in range(10, 61, 10):
+    # No redundant whole-bed CLEAR, missed Snooze or repeated Daytime command.
+    for _ in range(12):
         freezer.tick(10)
         async_fire_time_changed_exact(hass)
         async with asyncio.timeout(5):
-            if second == 30:
-                await expect_command(b"CLEAR BOTH")
-            await report(22, occupied=False, enabled=second < 30)
+            await report(23, occupied=False, enabled=False)
             await hass.async_block_till_done()
     assert not len(hub.messages)
     assert hass.states.get(left).state == "off"

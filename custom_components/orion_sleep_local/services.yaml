@@ -1,30 +1,3 @@
-set_temperatures:
-  fields:
-    device_id:
-      required: true
-      selector:
-        device:
-          integration: orion_sleep_local
-    left:
-      required: true
-      example: 21
-      selector:
-        number:
-          min: 10
-          max: 45
-          step: 1
-          unit_of_measurement: "°C"
-          mode: box
-    right:
-      example: 22
-      selector:
-        number:
-          min: 10
-          max: 45
-          step: 1
-          unit_of_measurement: "°C"
-          mode: box
-
 save_curve:
   target: &curve_target
     entity:
@@ -32,12 +5,6 @@ save_curve:
       domain: switch
       device_class: switch
   fields:
-    mode:
-      required: true
-      selector:
-        select:
-          options: [steps, gradual]
-          translation_key: curve_mode
     unit:
       required: true
       selector:
@@ -48,6 +15,7 @@ save_curve:
       example:
         - {time: "22:00", temperature: 23}
         - {time: "23:30", temperature: 21}
+        - {time: "01:00", temperature: 20, name: "Deep sleep"}
         - {time: "03:00", temperature: 22}
         - {time: "07:00", temperature: 24}
         - {time: "09:00", temperature: 22}
@@ -69,6 +37,9 @@ save_curve:
                 number:
                   mode: box
                   step: 1
+            name:
+              selector:
+                text:
     expected_revision:
       selector:
         number:
@@ -78,9 +49,11 @@ save_curve:
 
 hold_curve:
   target: *curve_target
+  fields:
+    until_cancelled:
+      default: false
+      selector:
+        boolean:
 
 resume_curve:
-  target: *curve_target
-
-skip_tonight:
   target: *curve_target

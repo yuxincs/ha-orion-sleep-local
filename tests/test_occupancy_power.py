@@ -386,7 +386,9 @@ async def test_short_pulse_requires_another_full_empty_period(hub, report):
 async def test_manual_target_cancels_shutoff(hub, report):
     await enable(hub, delay=5)
     await depart(report)
-    await hub.call("climate", "right", "set_temperature", temperature=18.5)
+    await hub.call(
+        "climate", "right", "set_temperature", temperature=18.5, hvac_mode="heat_cool"
+    )
     await report(after=5)
     assert hub.commands == ["SET RIGHT 18.5"]
 
@@ -481,11 +483,9 @@ async def test_curve_prevents_shutoff_until_wake(hub, report, curves):
         await report(after=10)
     assert hub.commands == ["SET LEFT 20", "SET LEFT 21"]
     await report(after=5)
-    assert hub.commands[-1] == "SET LEFT 23"
-    await report(after=4)
+    assert hub.commands[-1] == "CLEAR LEFT"
+    await report(after=5)
     assert "CLEAR BOTH" not in hub.commands
-    await report()
-    assert hub.commands[-1] == "CLEAR BOTH"
     assert curves.view("left").attributes["status"] == "scheduled"
 
 
@@ -521,10 +521,10 @@ async def test_later_wake_time_controls_whole_bed(hub, report, curves):
     await depart(report)
     for _ in range(23):
         await report(after=10)
-    assert curves.view("left").attributes["status"] == "waiting"
+    assert curves.view("left").attributes["status"] == "scheduled"
     assert curves.view("right").attributes["status"] == "following"
     await report(after=5)
     assert "CLEAR BOTH" not in hub.commands
-    assert hub.commands[-1] == "SET RIGHT 24"
+    assert hub.commands[-1] == "CLEAR RIGHT"
     await report(after=5)
-    assert hub.commands[-1] == "CLEAR BOTH"
+    assert "CLEAR BOTH" not in hub.commands

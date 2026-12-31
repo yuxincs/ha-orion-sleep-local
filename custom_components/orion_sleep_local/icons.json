@@ -29,8 +29,6 @@
   "services": {
     "save_curve": { "service": "mdi:content-save" },
     "hold_curve": { "service": "mdi:pause" },
-    "resume_curve": { "service": "mdi:play" },
-    "skip_tonight": { "service": "mdi:skip-next" },
-    "set_temperatures": { "service": "mdi:thermometer" }
+    "resume_curve": { "service": "mdi:play" }
   }
 }

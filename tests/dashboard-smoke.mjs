@@ -104,23 +104,42 @@ try {
   await expect(rightPillow).toHaveAttribute("data-occupancy", "empty");
 
   // Edit the locally stored plan, then re-open it via HA state, not the draft.
-  const editor = card.getByRole("dialog", { name: "Temperature curve" });
-  const follow = editor.getByRole("switch", { name: "Follow curve" });
-  await control("Right temperature curve").click();
+  const editor = card.getByRole("dialog", { name: "Schedule" });
+  const scheduleSwitch = editor.getByRole("switch", { name: /^Schedule for / });
+  await control("Right schedule").click();
+  await expect(scheduleSwitch).toHaveAccessibleName("Schedule for Right");
+  await expect(scheduleSwitch).toBeDisabled();
   await editor.getByLabel("Early night time").fill("00:45");
   await editor.getByLabel("Daytime time").fill("09:15");
   await control("Raise Daytime temperature").click();
   await control("Lower Early night temperature").click();
-  await control("Gradual").click();
-  await control("Save curve").click();
-  await expect(follow).toHaveAttribute("aria-checked", "false");
-  await expect(control("Right temperature curve")).toHaveAttribute(
+  await expect(
+    editor.getByRole("button", { name: /^(Steps|Gradual|Use point times)$/ }),
+  ).toHaveCount(0);
+  await control("Add point").click();
+  const name = editor.getByLabel("Point 1 name", { exact: true });
+  await name.fill("Snooze");
+  await name.blur();
+  await editor.getByLabel("Snooze time").fill("08:00");
+  await control("Add point").click();
+  await name.fill("Afternoon");
+  await name.blur();
+  await editor.getByLabel("Afternoon time").fill("14:00");
+  await editor.getByLabel("Afternoon temperature", { exact: true }).fill("25");
+  await expect(editor.getByRole("slider").last()).toHaveAccessibleName(
+    "Afternoon schedule point",
+  );
+  await control("Save").click();
+  await expect(scheduleSwitch).toHaveAttribute("aria-checked", "false");
+  await expect(control("Right schedule")).toHaveAttribute(
     "aria-description",
     "Schedule off",
   );
-  await control("Close curve editor").click();
-  await expect(control("Right temperature curve")).toHaveText("Schedule");
-  await control("Right temperature curve").click();
+  await control("Close schedule").click();
+  await expect(control("Right schedule")).toHaveText("Schedule");
+  await control("Right schedule").click();
+  await expect(editor.getByLabel("Snooze time")).toHaveValue("08:00");
+  await expect(editor.getByLabel("Afternoon time")).toHaveValue("14:00");
   await expect(editor.getByLabel("Early night time")).toHaveValue("00:45");
   await expect(editor.getByLabel("Daytime time")).toHaveValue("09:15");
   await expect(
@@ -135,25 +154,95 @@ try {
       exact: true,
     }),
   ).toHaveValue("22");
-  await expect(control("Gradual")).toHaveAttribute("aria-pressed", "true");
+  await expect(editor.locator(".line")).toHaveAttribute("d", /^M.*H.*V/);
   await control("Left").click();
-  await control("Curve options").click();
+  await expect(scheduleSwitch).toHaveAccessibleName("Schedule for Left");
   await control("Copy from Right").click();
+  await expect(editor.getByLabel("Snooze time")).toHaveValue("08:00");
   await expect(editor.getByLabel("Daytime time")).toHaveValue("09:15");
-  await control("Save curve").click();
-  await expect(follow).toHaveAccessibleDescription(
-    "Turns this side on at bedtime",
-  );
-  await follow.click();
-  await expect(follow).toHaveAttribute("aria-checked", "true");
+  await control("Save").click();
+  await expect(scheduleSwitch).toHaveAccessibleDescription("Off");
+  await scheduleSwitch.click();
+  await expect(scheduleSwitch).toHaveAttribute("aria-checked", "true");
+  // While off, an upcoming target change must not be labelled as a start.
+  await expect(editor.locator(".when")).toHaveText(/^25° at (2 PM|14:00)$/);
+  await control("Remove Afternoon").click();
+  await control("Save").click();
   await expect(editor.locator(".when")).toHaveText(/^Starts at .+ · 23°C$/);
-  await expect(card.locator("[data-side=right] .target")).toHaveAttribute(
-    "aria-pressed",
-    "false",
-  );
-  await follow.click();
-  await expect(follow).toHaveAttribute("aria-checked", "false");
-  await control("Close curve editor").click();
+  await control("Close schedule").click();
+  // An off-side hold and its dismissal change only the next-start target.
+  const idleTarget = card.locator("[data-side=right] .target");
+  await expect(idleTarget).toHaveText("24°C");
+  await control("Raise Left temperature").click();
+  const idleResume = control("Resume Left schedule");
+  const idleDuration = control("Hold Left until cancelled");
+  await expect(idleDuration).toHaveText(/^Until (12:45 AM|00:45)$/);
+  await idleDuration.click();
+  await expect(idleDuration).toHaveAttribute("aria-pressed", "true");
+  await expect(idleDuration).toHaveText("Until I cancel");
+  await expect(idleTarget).toHaveText("25°C");
+  await expect(idleTarget).toHaveAttribute("aria-pressed", "false");
+  await control("Left schedule").locator(".mini").click();
+  await expect(scheduleSwitch).toHaveAccessibleName("Schedule for Left");
+  await expect(scheduleSwitch).toHaveAccessibleDescription("Until I cancel");
+  await control("Close schedule").click();
+  await expect(idleDuration).toHaveText("Until I cancel");
+  await expect(idleTarget).toHaveAttribute("aria-pressed", "false");
+  await idleResume.click();
+  await expect(idleTarget).toHaveText("23°C");
+  await expect(idleResume).toBeHidden();
+  await control("Left schedule").click();
+  await expect(idleTarget).toHaveAttribute("aria-pressed", "false");
+  await scheduleSwitch.click();
+  await expect(scheduleSwitch).toHaveAttribute("aria-checked", "false");
+
+  // A manual temperature change lasts until the next point across reloads.
+  await control("Right").click();
+  await scheduleSwitch.click();
+  await expect(scheduleSwitch).toBeChecked();
+  await control("Close schedule").click();
+  await expect(card.getByRole("button", { name: /^Hold / })).toHaveCount(0);
+  await raise.click();
+  await expect(target).toHaveText("24°C");
+  await expect(target).toHaveAttribute("aria-busy", "false");
+  await expect(editor).toBeHidden();
+  const resume = control("Resume Right schedule");
+  const until = /^Until (12:45 AM|0?0:45)$/;
+  const duration = control("Hold Right until cancelled");
+  await expect(duration).toHaveText(until);
+  const rightCurve = control("Right schedule").locator(".mini");
+  await expect(rightCurve).toBeVisible();
+  await duration.click();
+  await expect(duration).toHaveText("Until I cancel");
+  await expect(duration).toHaveAttribute("aria-pressed", "true");
+  await page.reload();
+  await expect(duration).toHaveText("Until I cancel");
+  await expect(duration).toHaveAttribute("aria-pressed", "true");
+  await expect(target).toHaveText("24°C");
+  await duration.click();
+  await expect(duration).toHaveAttribute("aria-pressed", "false");
+  await expect(duration).toHaveText(until);
+  await expect(target).toHaveText("24°C");
+  await rightCurve.click();
+  await expect(scheduleSwitch).toHaveAccessibleName("Schedule for Right");
+  await expect(scheduleSwitch).toBeChecked();
+  await expect(scheduleSwitch).toHaveAccessibleDescription(until);
+  await expect(editor.getByLabel("Snooze time")).toHaveValue("08:00");
+  await expect(editor.getByLabel("Afternoon time")).toHaveValue("14:00");
+  await control("Close schedule").click();
+  await expect(duration).toHaveText(until);
+  await expect(target).toHaveText("24°C");
+  await resume.click();
+  await expect(control("Right schedule")).toBeVisible();
+  await expect(resume).toBeHidden();
+  await expect(target).toHaveText("23°C");
+  await expect(target).toHaveAttribute("aria-busy", "false");
+  await expect(editor).toBeHidden();
+  await control("Right schedule").click();
+  await expect(scheduleSwitch).toBeChecked();
+  await scheduleSwitch.click();
+  await expect(scheduleSwitch).not.toBeChecked();
+  await control("Close schedule").click();
   await expect(target).toHaveText("23°C");
 
   await expect(target).toHaveAttribute("aria-pressed", "true");
@@ -161,9 +250,18 @@ try {
   await expect(target).toHaveAttribute("aria-pressed", "false");
   await expect(target).toHaveText("23°C");
   await expect(flow).toBeHidden();
+
+  // Save a cooler target while off, then reload to discard any card draft.
+  await control("Lower Right temperature").click();
+  await expect(target).toHaveText("22°C");
+  await expect(target).toHaveAttribute("aria-busy", "false");
+  await page.goto(url.href);
+  await expect(target).toHaveText("22°C");
+  await expect(target).toHaveAttribute("aria-pressed", "false");
+  await expect(flow).toBeHidden();
   await target.click();
   await expect(target).toHaveAttribute("aria-pressed", "true");
-  await expect(target).toHaveText("23°C");
+  await expect(target).toHaveText("22°C");
   await expect(flow).toBeVisible();
 
   const settingsButton = control("Bed settings");
@@ -195,17 +293,20 @@ try {
   await expect(followBed).toBeChecked();
   await quiet.click();
   await expect(quiet).toBeChecked();
-  await control("Turn off both sides").click();
-  await expect(target).toHaveAttribute("aria-pressed", "false");
-  await expect(flow).toBeHidden();
-  await expect(leftPillow).toHaveAttribute("data-occupancy", "occupied");
-  await expect(rightPillow).toHaveAttribute("data-occupancy", "empty");
+  await expect(control("Turn off both sides")).toHaveCount(0);
+  await expect(target).toHaveAttribute("aria-pressed", "true");
   await control("Hub light, color and brightness").click();
   await expect(settings).toBeHidden();
   await expect(dialog).toBeVisible();
   await expect(page.locator("more-info-light")).toBeAttached();
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
+
+  await target.click();
+  await expect(target).toHaveAttribute("aria-pressed", "false");
+  await expect(flow).toBeHidden();
+  await expect(leftPillow).toHaveAttribute("data-occupancy", "occupied");
+  await expect(rightPillow).toHaveAttribute("data-occupancy", "empty");
 
   // Check the defaults on first open, then the saved settings on the second.
   const setBedOptions = async (enabled) => {
@@ -228,7 +329,7 @@ try {
   await setBedOptions(true);
   await expect(rightPillow).toHaveAccessibleName("Left side occupied");
   await expect(leftPillow).toHaveAccessibleName("Right side empty");
-  await expect(target).toHaveText("23°C");
+  await expect(target).toHaveText("22°C");
   await control("Bed details").click();
   await expect(control("Left heart rate, 68 bpm")).toBeVisible();
   await settingsButton.click();
@@ -265,7 +366,7 @@ try {
   await expect(vitals).toBeHidden();
   await expect(leftPillow).toHaveAccessibleName("Right side occupied");
   await expect(rightPillow).toHaveAccessibleName("Left side empty");
-  await expect(target).toHaveText("23°C");
+  await expect(target).toHaveText("22°C");
 
   await button("Add card").click();
   await page.getByRole("tab", { name: "By card", exact: true }).click();
@@ -279,7 +380,7 @@ try {
   await expect(leftPillow).toHaveAccessibleName("Right side occupied");
   await control("Bed details").click();
   await expect(control("Right heart rate, 68 bpm")).toBeVisible();
-  await expect(target).toHaveText("23°C");
+  await expect(target).toHaveText("22°C");
 
   // With HA Left occupied, the left pillow and details must follow it.
   await setBedOptions(false);
@@ -287,7 +388,7 @@ try {
   await expect(leftPillow).toHaveAccessibleName("Right side empty");
   await control("Bed details").click();
   await expect(control("Left heart rate, 68 bpm")).toBeVisible();
-  await expect(control("Right power, target 23°C")).toBeVisible();
+  await expect(control("Right power, target 22°C")).toBeVisible();
   await settingsButton.click();
   await expect(followBed).not.toBeChecked();
   await expect(followBed).toHaveAccessibleDescription(/30 seconds/);

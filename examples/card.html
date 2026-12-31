@@ -100,13 +100,16 @@
         <button id="next-change">Next change</button>
         <select aria-label="Scenario" id="scenario">
           <option value="occupied">Both in bed</option>
+          <option value="custom">Extra points</option>
           <option value="daytime">After wake-up</option>
+          <option value="afternoon">Afternoon target</option>
+          <option value="holds">Hold duration</option>
           <option value="right">Left in bed</option>
           <option value="left">Right in bed</option>
           <option value="echo">Signal overlap</option>
           <option value="empty">Empty bed</option>
           <option value="sensor">Right sensor offline</option>
-          <option value="new">No curves yet</option>
+          <option value="new">No schedules yet</option>
           <option value="idle">At target</option>
           <option value="single">One side off</option>
           <option value="starting">Starting</option>
@@ -190,20 +193,26 @@
         ) {
           update("system", "SYSTEM_ON");
         }
-        if (service === "press") {
-          for (const side of ["left", "right"]) {
-            update(side, "off", { control_enabled: false });
-            demoCurves.manual(side, "turn_off");
+        if (service === "set_temperature") {
+          if (hass.states[ids[key]].state === "off") {
+            // Save locally without changing power.
+            update(key, "off", {
+              temperature: data.temperature,
+              target_status: "saved",
+            });
+            demoCurves.manual(key, service);
+            return;
           }
-        } else if (service === "set_temperature") {
           update(key, "heat_cool", {
             temperature: data.temperature,
             control_enabled: true,
+            target_status: "reported",
           });
         } else if (domain === "climate") {
           const enabled = service !== "turn_off";
           update(key, enabled ? "heat_cool" : "off", {
             control_enabled: enabled,
+            target_status: "reported",
           });
         } else {
           update(key, service === "turn_off" ? "off" : "on");
@@ -258,6 +267,7 @@
           add("climate", side, powered ? "heat_cool" : "off", {
             ...limits(),
             control_enabled: powered,
+            target_status: "reported",
             temperature,
             current_temperature,
           });
@@ -307,12 +317,11 @@
           brightness: 160,
           rgb_color: [255, 211, 150],
         });
-        add("button", "turn_off_both", "unknown");
         if (scenario.value === "offline") {
           for (const entry of Object.values(hass.states))
             entry.state = "unavailable";
         }
-        add("switch", "follow_occupancy", "off", { auto_off_delay: 30 });
+        add("switch", "follow_occupancy", "on", { auto_off_delay: 30 });
         demoCurves.reset();
       }
       card.setConfig({

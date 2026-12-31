@@ -58,7 +58,7 @@ CURVE = (
     SensorEntityDescription(
         key="curve_phase",
         device_class=SensorDeviceClass.ENUM,
-        options=["none", *CURVE_PHASES],
+        options=["none", *CURVE_PHASES, "custom", "hold"],
     ),
     SensorEntityDescription(key="curve_next", device_class=SensorDeviceClass.TIMESTAMP),
 )

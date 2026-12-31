@@ -48,6 +48,9 @@
       "username_required": "Enter the username for this password.",
       "no_status": "No fresh Orion reports arrived. Check the bed’s DNS, the serial number and read access to orion/+/out."
     },
+    "create_entry": {
+      "default": "**Follow occupancy** is on. Both sides start when someone gets in and turn off after the bed stays empty for 30 seconds. You can turn this off under **Controls** on the bed’s device page."
+    },
     "abort": {
       "already_configured": "This bed is already configured.",
       "reconfigure_successful": "The MQTT connection has been updated.",
@@ -63,8 +66,8 @@
           "auto_off_delay": "Shutoff delay"
         },
         "data_description": {
-          "swap_sleep_sensors": "Switch left and right occupancy, heart rate and breathing rate. Temperature controls and curves stay in place.",
-          "auto_off_delay": "With Follow occupancy on, both sides turn off after the bed stays empty for this long. Active curves postpone the countdown until wake-up."
+          "swap_sleep_sensors": "Switch left and right occupancy, heart rate and breathing rate. Temperature controls and schedules stay in place.",
+          "auto_off_delay": "With Follow occupancy on, both sides turn off after the bed stays empty for this long. Active schedules delay the countdown until Wake-up."
         }
       }
     },
@@ -79,8 +82,8 @@
     },
     "switch": {
       "follow_occupancy": { "name": "Follow occupancy" },
-      "left_follow_curve": { "name": "Follow left curve" },
-      "right_follow_curve": { "name": "Follow right curve" },
+      "left_follow_curve": { "name": "Left schedule" },
+      "right_follow_curve": { "name": "Right schedule" },
       "quiet_mode": { "name": "Quiet mode" }
     },
     "light": {
@@ -104,88 +107,75 @@
       "left_breathing": { "name": "Left breathing rate" },
       "right_breathing": { "name": "Right breathing rate" },
       "left_curve_phase": {
-        "name": "Left curve phase",
+        "name": "Left schedule phase",
         "state": {
           "none": "No active phase",
           "bedtime": "Bedtime",
           "early_night": "Early night",
           "late_night": "Late night",
           "wake_up": "Wake-up",
-          "daytime": "Daytime"
+          "daytime": "Daytime",
+          "custom": "Custom point",
+          "hold": "Until I cancel"
         }
       },
       "right_curve_phase": {
-        "name": "Right curve phase",
+        "name": "Right schedule phase",
         "state": {
           "none": "No active phase",
           "bedtime": "Bedtime",
           "early_night": "Early night",
           "late_night": "Late night",
           "wake_up": "Wake-up",
-          "daytime": "Daytime"
+          "daytime": "Daytime",
+          "custom": "Custom point",
+          "hold": "Until I cancel"
         }
       },
-      "left_curve_next": { "name": "Next left curve change" },
-      "right_curve_next": { "name": "Next right curve change" },
+      "left_curve_next": { "name": "Next left schedule change" },
+      "right_curve_next": { "name": "Next right schedule change" },
       "system": { "name": "System state" },
       "rssi": { "name": "Wi-Fi signal" },
       "humidity": { "name": "Room humidity" }
     }
   },
   "selector": {
-    "curve_mode": {
-      "options": {
-        "steps": "Steps",
-        "gradual": "Gradual"
-      }
-    },
     "curve_point": {
       "fields": {
         "time": "Local time",
-        "temperature": "Temperature"
+        "temperature": "Temperature",
+        "name": "Name (extra points only)"
       }
     }
   },
   "services": {
     "save_curve": {
-      "name": "Save temperature curve",
-      "description": "Save all five temperature points from Bedtime through Daytime. Enable Follow curve to turn this side on at bedtime.",
+      "name": "Save schedule",
+      "description": "Save this side’s schedule without changing its switch. The schedule turns this side on at Bedtime and off at Daytime. The Daytime temperature is saved for the next manual or occupancy start.",
       "fields": {
-        "mode": { "name": "Temperature changes", "description": "Change temperature at each phase or gradually between phases." },
         "unit": { "name": "Temperature unit" },
-        "points": { "name": "Curve points", "description": "Enter Bedtime, Early night, Late night, Wake-up and Daytime in order. Daytime applies when the bed is empty after Wake-up or at its deadline, whichever comes first. Use local HH:MM times. Gradual changes use 1 °C or 1 °F steps." },
-        "expected_revision": { "name": "Expected revision", "description": "Save only if this revision still matches the stored curve." }
+        "points": { "name": "Schedule points", "description": "Enter Bedtime, Early night, Late night, Wake-up and Daytime in order. Use distinct local HH:MM times. Add up to 19 named points at any time (32 characters per name). They sort automatically from Bedtime. Daytime turns this side off when the bed empties after Wake-up or at the deadline, whichever comes first. Points after the deadline update the target or save it for the next start if this side is off." },
+        "expected_revision": { "name": "Expected revision", "description": "Save only if this revision matches the saved schedule." }
       }
     },
     "hold_curve": {
-      "name": "Hold temperature curve",
-      "description": "Pause temperature changes until the next phase or until you resume the curve."
+      "name": "Hold temperature",
+      "description": "Keep the current target until the next point or until you resume. Scheduled power changes still run.",
+      "fields": {
+        "until_cancelled": { "name": "Until I cancel", "description": "Keep this temperature across scheduled points and power changes. Turn off to hold until the next point." }
+      }
     },
     "resume_curve": {
-      "name": "Resume temperature curve",
-      "description": "Clear a pause, hold or skip. An off side waits for the next bedtime. A running side uses the current target during the night."
-    },
-    "skip_tonight": {
-      "name": "Skip tonight",
-      "description": "Skip the current or upcoming night, including automatic startup and wake-up adjustments."
-    },
-    "set_temperatures": {
-      "name": "Set both temperatures",
-      "description": "Enable both sides and set their targets in degrees Celsius.",
-      "fields": {
-        "device_id": { "name": "Bed" },
-        "left": { "name": "Left temperature" },
-        "right": { "name": "Right temperature", "description": "Leave blank to match the left side." }
-      }
+      "name": "Resume schedule",
+      "description": "End a temporary adjustment and restore the current scheduled temperature. If this side is off, save the temperature without turning it on. This action can also clear a pause."
     }
   },
   "exceptions": {
-    "invalid_curve": { "message": "Enter all five times in order, with Daytime after Wake-up and before the next bedtime. Use 10–45 °C or 50–113 °F in 1° steps." },
-    "curve_changed": { "message": "The curve changed while you were editing it. Reload the latest curve and try again." },
-    "curve_not_saved": { "message": "Save a temperature curve for this side first." },
-    "curve_inactive": { "message": "Enable the temperature curve for this side first." },
-    "curve_side_off": { "message": "This side is off. Turn it on before applying a curve target." },
-    "curve_paused": { "message": "Resume the curve before placing it on hold." },
+    "invalid_curve": { "message": "Enter the five fixed points in order and name only the extra points. Use a different time for each point and whole degrees from 10–45 °C or 50–113 °F." },
+    "curve_changed": { "message": "The schedule changed while you were editing it. Reload the saved schedule and try again." },
+    "curve_not_saved": { "message": "Save a schedule for this side first." },
+    "curve_inactive": { "message": "This action requires an active schedule for this side." },
+    "curve_paused": { "message": "Resume the schedule before holding the current temperature." },
     "invalid_entry": { "message": "The saved bed serial number is invalid. Add the bed again." },
     "mqtt_unavailable": { "message": "Home Assistant’s MQTT connection is unavailable." },
     "offline": { "message": "The bed went offline. Wait for a fresh report before trying again." },
@@ -194,9 +184,9 @@
     "state_changed": { "message": "The bed changed again while the command was in progress. Check its current settings." },
     "hub_fault": { "message": "The hub reports a fault. Check the device before enabling temperature control." },
     "hub_not_ready": { "message": "The hub is not ready for temperature control. Check its system state." },
-    "other_side_enabled": { "message": "Starting the hub could also turn on the other side. Check both sides and use Both off before starting just one." },
+    "other_side_enabled": { "message": "Starting the hub could also turn on the other side. On the bed’s device page in Home Assistant, stop both sides before starting just one." },
     "invalid_target": { "message": "Set a target between 10 and 45 °C for a valid side." },
     "invalid_light": { "message": "Choose a valid RGB color and brightness." },
-    "invalid_mode": { "message": "Use Heat/cool to set a target. To stop temperature control, turn off the side." }
+    "invalid_mode": { "message": "Omit the mode to adjust the temperature without changing power. Use Heat/cool to start the side as well." }
   }
 }

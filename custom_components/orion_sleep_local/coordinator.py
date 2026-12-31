@@ -28,6 +28,7 @@ from .curve_manager import CurveManager
 from .occupancy_power import OccupancyPower
 from .protocol import Status, format_temperature
 from .sleep import Presence, SleepSensors
+from .temperatures import Temperatures
 
 _LOGGER = logging.getLogger(__name__)
 type OrionConfigEntry = ConfigEntry[OrionCoordinator]
@@ -61,6 +62,7 @@ class OrionCoordinator(DataUpdateCoordinator[Status | None]):
         self._unreported_targets: dict[str, str] = {}
         self._closed = False
         self._pending: tuple[Confirmation, asyncio.Future[bool]] | None = None
+        self.temperatures = Temperatures(self, entry)
         self.curves = CurveManager(self, entry)
         self.occupancy_power = OccupancyPower(self, entry)
         entry.async_on_unload(self.close)
@@ -166,6 +168,8 @@ class OrionCoordinator(DataUpdateCoordinator[Status | None]):
                     future.set_result(False)
 
         readings_changed = self._sync_readings()
+        # An unchanged live frame can still clear a previous target error.
+        targets_changed = self.temperatures.observe(status)
         # Uptime is excluded from equality. Its first appearance may complete
         # the restart check even when the rest of the report is unchanged.
         clock_returned = (
@@ -173,7 +177,7 @@ class OrionCoordinator(DataUpdateCoordinator[Status | None]):
             and self.data.uptime_ms is None
             and status.uptime_ms is not None
         )
-        if status != self.data or readings_changed or clock_returned:
+        if status != self.data or readings_changed or clock_returned or targets_changed:
             self.curves.observe(previous, status)
             self.async_set_updated_data(status)
         else:
@@ -182,7 +186,7 @@ class OrionCoordinator(DataUpdateCoordinator[Status | None]):
         if resumed:
             self.curves.reconnected()
         self.commands.report(gap=gap)
-        # Apply a pending daytime target before starting an empty-bed countdown.
+        # Claim a scheduled shutoff before starting an empty-bed countdown.
         self.curves.observe_occupancy()
         # A returning sleeper can still appear empty during arrival confirmation.
         self.occupancy_power.observe()
@@ -339,53 +343,64 @@ class OrionCoordinator(DataUpdateCoordinator[Status | None]):
                 translation_domain=DOMAIN, translation_key="other_side_enabled"
             )
 
-    async def set_targets(self, targets: dict[str, float | None]) -> None:
-        """Use the reported target for turn-on. Use one SET BOTH for two targets."""
-        if not targets or not targets.keys() <= set(SIDES):
+    async def adjust_temperature(self, side: str, target: float) -> None:
+        """A temperature-only edit must never start a side, even after a wait."""
+        self.check_connection()
+        status = self._live()
+        if status.is_off(side):
+            self._can_start(status, (side,))
+            self.temperatures.save(side, target)
+            self.curves.manual(side)
+            return
+        await self.set_target(side, target, running_only=True)
+
+    async def set_target(
+        self, side: str, target: float | None = None, *, running_only: bool = False
+    ) -> None:
+        """Control one climate entity, using its saved or reported target on turn-on."""
+        if side not in SIDES:
             raise ServiceValidationError(
                 translation_domain=DOMAIN, translation_key="invalid_target"
             )
-        # Invalidate any queued curve write before waiting behind other commands.
-        for target in targets.values():
-            if target is not None:
-                try:
-                    format_temperature(target)
-                except ValueError as err:
-                    raise ServiceValidationError(
-                        translation_domain=DOMAIN, translation_key="invalid_target"
-                    ) from err
+        try:
+            value = format_temperature(target) if target is not None else None
+        except ValueError as err:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="invalid_target"
+            ) from err
+
         self.occupancy_power.reset()
-        for side in targets:
-            self.curves.manual(side)
-        # A later user setting may replace an earlier SET before the hub has
-        # reported it. Recognize only those exact targets on reconnection.
+        if target is not None:
+            self.curves.preparing_adjustment(side)
         replaced = self._unreported_targets
 
         async def apply(current: Status, previous: Status | None) -> None:
-            self._can_start(current, targets, scheduled=previous is not None)
-            values = {}
-            for side in SIDES:
-                if side not in targets:
-                    continue
-                value = (
-                    targets[side]
-                    if targets[side] is not None
-                    else current.zones[side].target
+            nonlocal value
+            if running_only and current.is_off(side):
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN, translation_key="state_changed"
                 )
-                try:
-                    if value is None:
-                        raise ValueError
-                    values[side] = format_temperature(value)
-                except ValueError as err:
+            self._can_start(current, (side,), scheduled=previous is not None)
+            # Freeze the first target so a reconnect cannot change the request.
+            if value is None:
+                selected = self.temperatures.target(current, side)
+                if selected is None:
                     raise ServiceValidationError(
                         translation_domain=DOMAIN, translation_key="invalid_target"
-                    ) from err
-
+                    )
+                value = format_temperature(selected)
+            values = {side: value}
+            pending(values)
             await self._enable_targets(
                 current, values, previous=previous, replaced=replaced
             )
 
-        await self.commands.run(apply, controls=tuple(targets))
+        with self.temperatures.request() as pending:
+            await self.commands.run(apply, controls=(side,))
+        if target is not None and not running_only:
+            # A combined power + temperature request can turn a side on.
+            # Ordinary adjustments are seen on the live setpoint transition.
+            self.curves.manual(side)
 
     async def _enable_targets(
         self,
@@ -399,13 +414,10 @@ class OrionCoordinator(DataUpdateCoordinator[Status | None]):
     ) -> None:
         """Set and confirm all requested zones before starting the shared hub."""
 
-        def matches_target(status: Status, side: str, value: str) -> bool:
-            target = status.zones[side].target
-            return target is not None and abs(target - float(value)) <= 0.005001
-
         def matches(status: Status) -> bool:
             return all(
-                status.zones[key].enabled is True and matches_target(status, key, value)
+                status.zones[key].enabled is True
+                and status.zones[key].matches_target(float(value))
                 for key, value in values.items()
             )
 
@@ -421,7 +433,7 @@ class OrionCoordinator(DataUpdateCoordinator[Status | None]):
                     replaced is not None
                     and key in replaced
                     and after.enabled
-                    and matches_target(current, key, replaced[key])
+                    and after.matches_target(float(replaced[key]))
                 )
                 if (
                     shutdown
@@ -429,7 +441,7 @@ class OrionCoordinator(DataUpdateCoordinator[Status | None]):
                     or (
                         before.target != after.target
                         and not recognized
-                        and not matches_target(current, key, value)
+                        and not after.matches_target(float(value))
                     )
                 ):
                     raise HomeAssistantError(
@@ -482,12 +494,13 @@ class OrionCoordinator(DataUpdateCoordinator[Status | None]):
             self._can_start(current, SIDES, scheduled=True)
             values = {}
             for side in SIDES:
-                target = current.zones[side].target
-                if target is None:
+                target = self.temperatures.target(current, side)
+                if target is None or current.zones[side].target is None:
                     raise HomeAssistantError(
                         translation_domain=DOMAIN, translation_key="hub_not_ready"
                     )
                 values[side] = format_temperature(target)
+            pending(values)
             await self._enable_targets(
                 current,
                 values,
@@ -497,7 +510,8 @@ class OrionCoordinator(DataUpdateCoordinator[Status | None]):
                 and all(current.zones[key].enabled is False for key in SIDES),
             )
 
-        await self.commands.run(apply)
+        with self.temperatures.request() as pending:
+            await self.commands.run(apply)
 
     async def start_curve_sides(
         self, resolve: Callable[[], dict[str, float]], valid: Callable[[], bool]
@@ -518,11 +532,13 @@ class OrionCoordinator(DataUpdateCoordinator[Status | None]):
                 if side in targets
             }
             last_values = values
+            pending(values)
             await self._enable_targets(
                 current, values, previous=previous, replaced=replaced, valid=valid
             )
 
-        await self.commands.run(apply)
+        with self.temperatures.request() as pending:
+            await self.commands.run(apply)
 
     async def set_curve_target(
         self, side: str, target: float, valid: Confirmation
@@ -541,13 +557,23 @@ class OrionCoordinator(DataUpdateCoordinator[Status | None]):
                 return (
                     report.system == "SYSTEM_ON"
                     and zone.enabled is True
-                    and zone.target is not None
-                    and abs(zone.target - float(value)) <= 0.005001
+                    and zone.matches_target(float(value))
                 )
 
             if not matches(status):
                 self._unreported_targets = {side: value}
+                pending(self._unreported_targets)
                 await self._send(f"SET {side.upper()} {value}", matches, qos=0)
+
+        with self.temperatures.request() as pending:
+            await self.commands.run(apply)
+
+    async def stop_curve_side(self, side: str, valid: Confirmation) -> None:
+        """Daytime only clears its own side, preserving the other schedule."""
+
+        async def apply(status: Status, previous: Status | None) -> None:
+            if valid(status):
+                await self._send_clear((side,), qos=0)
 
         await self.commands.run(apply)
 
@@ -568,6 +594,7 @@ class OrionCoordinator(DataUpdateCoordinator[Status | None]):
             await self._send_clear(sides, qos=0 if previous else 1)
 
         await self.commands.run(apply, controls=sides)
+        self.temperatures.cleared(sides)
 
     async def _send_clear(self, sides: tuple[str, ...], *, qos: int) -> None:
         name = "BOTH" if len(sides) == 2 else sides[0].upper()
