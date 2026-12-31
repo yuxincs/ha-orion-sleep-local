@@ -3867,6 +3867,37 @@ test("keeps 24 point controls usable on a narrow screen", async ({ page }) => {
   await expect(dialog.locator(".point")).toHaveCount(23);
 });
 
+test("keeps the Daytime hint on one line with a wide dashboard font", async ({
+  page,
+}) => {
+  await page.locator("orion-sleep-card").evaluate((card) => {
+    card.style.setProperty(
+      "--ha-font-family-body",
+      "Verdana, DejaVu Sans, monospace",
+    );
+  });
+  await openCurve(page, "Sam");
+  const row = editor(page).locator(".point[data-phase=daytime]");
+  for (const width of [320, 355]) {
+    await page.setViewportSize({ width, height: 600 });
+    const layout = await row.evaluate((el) => {
+      const box = (selector) =>
+        el.querySelector(selector).getBoundingClientRect();
+      const note = box("small");
+      return {
+        singleLine: note.height <= box("strong").height,
+        clearOfTime: note.right <= box("[type=time]").left,
+        usableTarget: box("[type=number]").width >= 30,
+      };
+    });
+    expect(layout, String(width)).toEqual({
+      singleLine: true,
+      clearOfTime: true,
+      usableTarget: true,
+    });
+  }
+});
+
 test("keeps the complete curve editor usable at narrow widths and breakpoints", async ({
   page,
 }) => {

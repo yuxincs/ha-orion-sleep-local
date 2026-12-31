@@ -589,7 +589,8 @@
     .night .discard p {margin:0 0 4px;width:100%;}
     .conflict button {width:100%; margin-bottom:12px;}
     @container (max-width:352px) {
-      .night .point { grid-template-columns:minmax(0,1fr) 90px 126px; gap:3px; }
+      /* Reserve space for the Daytime hint before expanding the temperature field. */
+      .night .point { grid-template-columns:minmax(100px,1fr) 90px minmax(0,126px); gap:3px; }
       .night .degrees { grid-template-columns:36px minmax(0,1fr) 36px; }
       .point strong {font-size:13px;}
       .point-name small {font-size:10.5px;}
@@ -605,7 +606,8 @@
       .point[data-phase=custom] .point-time {grid-column:1/3;}
     }
     @container (max-width:312px) {
-      .night .point { grid-template-columns:minmax(0,1fr) 80px 115px; gap:2px; }
+      /* Allow 96px for the hint, 80px for time and 4px for gaps. Keep the number at least 30px wide. */
+      .night .point { grid-template-columns:minmax(0,1fr) 80px clamp(96px,100% - 180px,115px); gap:2px; }
       .point strong {font-size:12px;}
       .point-name small {font-size:10px;}
       .point input[type=time] {font-size:12px;}
