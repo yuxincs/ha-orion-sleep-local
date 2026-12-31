@@ -1,122 +1,158 @@
-# Overnight temperature curve
+# Daily temperature schedule
 
-Tap **Schedule** under either temperature. The tabs match the view from the foot of the bed facing the pillows. The [side mapping](../README.md#3-add-the-dashboard-card) keeps each profile on its original Orion zone. Both sides have independent plans that repeat daily. Tap the time or graph to reopen the editor.
+Each side has its own daily schedule. Tap **Schedule**, the graph or the next change under that side’s temperature. During a [hold](#temporary-changes), tap the small stepped curve. The tabs match the view from the foot of the bed facing the pillows. The [side mapping](../README.md#3-add-the-dashboard-card) keeps each schedule on its original Orion zone.
 
-<img src="temperature-curve.png" width="390" alt="Temperature curve editor showing Wake-up at 80 °F and a dashed step to Daytime at 72 °F when the bed empties or by 9 AM">
+<img src="temperature-curve.png" width="390" alt="Sam’s schedule with a white line at 11 PM between Bedtime and Wind down, a Snooze point and Daytime shutoff by 9 AM">
 
-## Edit a night
+## Edit the schedule
 
-1. Select the side. A new curve starts flat at the reported target rounded to the nearest degree, or 72 °F or 22 °C if unavailable.
-2. Drag a dot up or down, tap **−** or **+**, or type a temperature. Tap the time in the same row to move a change. Keyboard users can focus a dot and press the arrow keys.
-3. Choose **Steps** to hold each target until the next point or **Gradual** to spread changes across each interval through **Wake-up**. The dashed line shows the final [Daytime](#daytime) step.
-4. Tap **Save curve**. Saving never sends a bed command. If the side is already following a curve, **Use … now** lets you apply a changed target immediately.
-5. Turn on **Follow curve** to start that side automatically at bedtime. The card shows **Starts at** with the next bedtime. Open the curve to see the starting temperature too. You can still tap the large temperature on the main card to control power manually.
+1. Choose a side. Every schedule has five built-in points, **Bedtime**, **Early night**, **Late night**, **Wake-up** and **Daytime**. Change their times and temperatures in the rows below the graph.
+2. Tap **Add point** for another change. The card suggests an open time and a name like *Point 1*. Keep them or choose your own. Tap **×** beside a name to remove that point.
+3. Drag a dot up or down, tap **−** or **+**, or type a temperature. Keyboard users can focus a dot and press the arrow keys.
+4. Tap **Save**, then turn on the **Schedule** switch below the side tabs. The lavender **Bedtime** point starts that side. The gold **Daytime** point marks [when it turns off](#daytime).
 
-The sliders button opens **Curve options**. Shift all times by 15 minutes, warm or cool every point by 1 °C or 1 °F, or copy the other side's points and shape. Copying preserves each side's power and Follow settings. All edits preview before saving. **Cancel** restores the saved curve.
+The white line marks the current time in Home Assistant’s time zone. It moves every minute and crosses the right margin between the last point and the next Bedtime.
 
-The first four points follow [Orion's bedtime, early night, late night, and wake-up stages](https://orionsleep.com/pages/features). Enter all five points in order within 24 hours of bedtime. They may cross midnight. The graph shows targets. The pad takes time to reach them.
+The bed card and schedule header follow Home Assistant’s clock. The sky shifts from indigo at night to peach in the morning, warm orange at midday and rose in the evening.
 
-| Example night | Bedtime | Early night | Late night | Wake-up | Daytime |
-| --- | --- | --- | --- | --- | --- |
-| Time | 10:30 PM | 1:00 AM | 4:30 AM | 7:00 AM | When empty or by 9 AM |
-| Target | 68 °F | 66 °F | 69 °F | 74 °F | 72 °F |
+Under **Schedule**, you’ll see the next change or **Off**. If you see **Save before turning on**, tap **Save** or cancel the edits first. **Save** leaves the switch as it was and sends no bed commands. You can switch a schedule off even while editing. If the new target differs from a running side’s current setting, tap **Use … now** to apply it immediately.
 
-At 10:30 PM this side turns on at 68 °F, even if the hub is off. With **Steps**, the first change is to 66 °F at 1 AM. With **Gradual**, the target drops to 67 °F at 11:45 PM and to 66 °F at 1 AM. A gradual curve changes by 1 °F or 1 °C at a time, using the unit saved with the profile.
+Add up to 19 named points at any unused time of day, including [after the Daytime deadline](#daytime). Names can have up to 32 characters. Keep the five built-in points in order. The editor sorts extra points by time, starting at Bedtime. Scroll a long graph sideways to see more points.
 
-Home Assistant saves whole degrees in the unit you choose. A time-only edit keeps the original unit and targets even if you’ve switched the dashboard to another unit.
+To reuse the other side’s points, tap **Copy from …** (for example, **Copy from Alex**). Review the names, times and temperatures, then tap **Save** or **Cancel**. Copying leaves power and schedule switches alone. A new schedule still uses the listed times, even if you copy from a [Gradual schedule](#after-an-update).
+
+### Example night
+
+| Time | Point | What happens |
+| --- | --- | --- |
+| 10:45 PM | Bedtime | This side turns on at 78 °F. |
+| 11:45 PM | Wind down | An extra point sets 76 °F. |
+| 1:30 AM | Early night | The target drops to 74 °F. |
+| 5 AM | Late night | The target returns to 76 °F. |
+| 7:30 AM | Wake-up | The target rises to 80 °F if the bed is still occupied. |
+| 8:15 AM | Snooze | Another extra point sets 77 °F if Daytime hasn’t already run. |
+| By 9 AM | Daytime | This side turns off and saves 72 °F for the next start. |
+
+New schedules change the target at the listed times. Here, the target stays at 78 °F until 11:45 PM, then drops to 76 °F. The pad takes time to reach the target.
+
+A new schedule starts at the temperature shown on the card, or 72 °F or 22 °C if unavailable. Home Assistant stores whole degrees. Editing only times or names preserves the original unit and targets, even if the dashboard now uses another unit.
 
 ## Daytime
 
-**Daytime** is the fifth point on every curve. Set its temperature and choose a deadline after **Wake-up** and before the next bedtime. New curves default to 9 AM. To keep the wake-up temperature all day, set both points to the same temperature.
+Choose the latest shutoff time after **Wake-up** and before the next **Bedtime**. The default is 9 AM. Each side follows its own schedule, even when **Follow occupancy** is off. Both pads must give fresh, clear readings for an early shutoff.
 
-In the example above, **Wake-up** sets 74 °F at 7 AM. The target changes to 72 °F **once**, in a single step even in **Gradual** mode.
-
-| What happens | When Daytime starts |
+| In the example above | When this side turns off |
 | --- | --- |
-| The bed is already empty at 7 AM | At 7 AM, going straight to 72 °F |
-| The last person gets up at 7:40 AM | At 7:40 AM |
-| Someone stays in bed past 9 AM, or a sensor is unavailable | At 9 AM, provided the hub is online and the side is still running |
+| The bed is already empty at Wake-up | 7:30 AM, skipping the Wake-up and Snooze temperatures |
+| The last person gets up at 7:40 AM | 7:40 AM, skipping Snooze |
+| Someone stays in bed or the sensors are unavailable | 9 AM, provided the hub is online and the side is still running |
 
-Each side waits for its own **Wake-up**. Both sensors must give fresh, clear readings for an early change. **Follow occupancy** can stay off. If enabled, it still handles power separately and the daytime target goes to the bed before the delayed shutoff. The point never turns a side back on.
+The dashed line leads to the **Daytime** temperature. Home Assistant waits for the bed to confirm shutoff, then saves 72 °F for the next manual or occupancy start. There’s no ramp or temperature command at shutoff. You can change the saved value while that side is off.
 
-A manual temperature or power change after **Wake-up** cancels that side’s pending Daytime change. After a brief disconnect, the integration waits for fresh occupancy readings or the deadline. Editing a pending point replaces the deadline if the new time is still ahead. Turning **Follow curve** on after **Wake-up** leaves Daytime for the following morning.
+**After the Daytime deadline**, each extra point sets a target in one step. For example, add *Afternoon* at 3 PM with a target of 70 °F. An early shutoff cancels *Snooze* but leaves *Afternoon* scheduled. The 9 AM deadline and 78 °F Bedtime target stay the same.
 
-In the [offline simulation](../examples/card.html#daytime), choose **After wake-up** to start at Sam's 7:30 AM wake-up. Tap **Leave bed** to apply 72 °F immediately, or **Next change** to wait until 9 AM. Reload to try the other path.
+- **Side on** — Home Assistant changes the target to 70 °F and waits for the bed to confirm it.
+- **Side off** — Home Assistant saves 70 °F for the next manual or occupancy start. It sends no MQTT command and leaves the side off.
 
-## Change plans for tonight
+Adjusting the temperature after Wake-up keeps shutoff in place. An early Daytime ends a timed hold. With **Until I cancel**, Daytime turns that side off and saves the held temperature. Editing a pending deadline replaces it if the new time is still ahead. Turning on **Schedule** after Wake-up leaves the morning changes for the following day.
+
+In the [offline simulation](../examples/card.html#afternoon), choose **Afternoon target** and press **Next change** twice. Sam’s side turns off at 9 AM and the saved temperature changes at 3 PM. Choose **Extra points** to edit Wind down and Snooze, or **After wake-up** to try **Leave bed**.
+
+## Temporary changes
+
+With **Schedule** on, adjusting a side’s temperature starts a hold until its next applicable point. On an off side, Home Assistant saves the target without sending an MQTT command.
+
+<img src="hold-duration.png" width="390" alt="Sam is holding 78 °F until 3 PM. Alex is holding 68 °F until cancelled. Each side has a stepped curve button, a duration label and a separate × button.">
+
+Tap the **duration label** to switch between the next point and **Until I cancel** without changing temperature or power. Tap **×** beside it to restore the scheduled target immediately. On an off side, this only updates the saved temperature. [Try both controls in the offline simulation](../examples/card.html#holds).
+
+**Until I cancel** skips all scheduled temperature changes, including custom points. Further adjustments update the held temperature. **Follow occupancy** keeps working. Daytime turns the side off and saves the held temperature. Bedtime starts it at that temperature. The hold survives power changes, schedule edits and Home Assistant restarts.
 
 | Control or event | What happens |
 | --- | --- |
-| **Hold** or a manual temperature change during the night | The current setting lasts until the next named phase, even during a gradual change. |
-| **Skip tonight** | Skip the rest of this night, or the upcoming night including startup if tapped during the day. Power stays as it was. |
-| Turn off a side during the night | Skip the remaining changes for that side. Automatic power returns at the next bedtime. Turning it back on manually does not cancel the skip. |
-| **Resume** | Clear a hold, skip or pause. An off side waits for the next bedtime. A running side gets the current target immediately during an active night. |
-| Turn off **Follow curve** | Keep the saved plan and the current bed settings. Cancel future changes until enabled again. |
-| Brief connection loss | **Reconnecting…** appears while the integration waits for a fresh report. A scheduled start can still run if the bed returns within 60 seconds of its last report. Gradual curves go directly to the current step. |
+| **Until 3 PM** | The timed hold ends at the next applicable point, such as *Afternoon* at 3 PM. |
+| **Until empty or 9 AM** | Daytime is next. The timed hold ends when the bed empties or at 9 AM, whichever comes first. |
+| Edit during a hold | Tap that side’s stepped curve or, on very narrow cards, **Edit** above the duration. **Save** keeps the hold in place. A timed hold follows the next applicable point in the updated schedule. |
+| Manually turn off a side during the night | Skip the remaining changes until the next Bedtime, even if you turn that side back on manually. |
+| **Resume** in the schedule editor | Restore the schedule after a manual shutoff or safety pause. An off side stays off until Bedtime unless you start it another way. A running side gets the current target immediately during an active night. |
+| Turn off **Schedule** | Clear the hold and stop future changes for that side. Keep the saved points and the bed’s current power and temperature. |
+| Brief connection loss | **Reconnecting…** appears while the integration waits for a fresh report. A scheduled start can still run if the bed returns within 60 seconds of its last report. Older Gradual schedules go directly to the current step. |
 | No reports for 60 seconds | Pending commands expire. Active nights pause. A future bedtime that has yet to arrive stays scheduled. |
-| Home Assistant restart or integration reload | [Continue at the next change](#after-a-restart) after a fresh, healthy report. Holds and skips keep their original end times. |
-| Detected hub reboot, fault, safety alert or water warning | Pause the schedule. After the problem clears, check the current state and tap **Resume**. |
+| Home Assistant restart or integration reload | [Continue at the next change](#after-a-restart) after a fresh, healthy report. Both hold settings and manual shutoffs survive a restart. |
+| Detected hub reboot, fault, safety alert or water warning | Pause the schedule. After the problem clears, check the current state and tap **Schedule → Resume**. |
 
 ## After a restart
 
-While **Reconnecting…** is visible, the schedule waits for a new report from the bed. Once the hub reports healthy, Home Assistant sets the next timer. **Hold** still ends at the next named phase. **Skip tonight** and a manual shutoff still protect the rest of the skipped night. Expired overrides clear automatically.
+While **Reconnecting…** is visible, the schedule waits for a new report from the bed. Once the hub reports healthy, Home Assistant sets the next timer. A timed hold ends at the next applicable point or an early Daytime shutoff. **Until I cancel** stays in effect. A manual shutoff keeps scheduled changes off until the next Bedtime. Expired overrides clear automatically.
 
-- **Side on** — The current setting stays in place until the next change, including the next step of a gradual curve. Home Assistant skips any steps missed while it was down.
-- **Side off** — The schedule waits for the next bedtime. If bedtime was 10:30 PM and the first live report arrives at 10:31 PM, the schedule leaves that side off for the night.
-- **Daytime pending** — If Wake-up already ran, the side is still running at its wake-up target and the deadline is ahead, Daytime can still run once. An early change needs fresh readings from both pads. Home Assistant skips a missed Wake-up or Daytime deadline.
+- **Side on** — The current setting stays in place until the next change. Home Assistant skips changes missed while it was down.
+- **Side off** — Only Bedtime can start this side on schedule. Points after the Daytime deadline can update the saved target unless **Until I cancel** is active. If bedtime was 10:30 PM and the first live report arrives at 10:31 PM, the schedule leaves that side off for the night.
+- **Daytime pending** — If Wake-up already ran, the side is still running at the expected target and the deadline is ahead, Daytime can still run once. An early shutoff needs fresh readings from both pads. Home Assistant skips a missed Wake-up or Daytime deadline.
 - **Schedule paused** — A restart preserves the pause. Check the bed and tap **Schedule → Resume** when ready.
 
 Home Assistant stores each side’s schedule and overrides with the integration settings. You can leave the dashboard closed. Pending MQTT commands expire on restart.
 
 ## How timing works
 
-The profile lives in Home Assistant. The [local protocol](protocol.md#implemented-commands) supports individual setpoints. No whole-curve upload to the hub has been verified. Keep Home Assistant and the broker running. The dashboard can stay closed.
+The schedule lives in Home Assistant. The [local protocol](protocol.md#implemented-commands) supports individual setpoints. No upload of a complete schedule to the hub has been verified. Keep Home Assistant and the broker running. The dashboard can stay closed.
 
-The integration schedules [one timer](https://contributors.home-assistant.io/core/integrations/events/#time) for each side's next change. It never polls. Editing the curve replaces the pending timer. Enabling a saved curve during an active night applies the current target if the side is already on. An off side waits for the next bedtime, even if you enable it a minute after bedtime. Turning on an already enabled Follow switch respects holds and skips.
+The integration schedules [one timer](https://contributors.home-assistant.io/core/integrations/events/#time) for each side's next change. It never polls. Saving edits replaces the pending timer. Enabling a saved schedule during an active night applies the current target if the side is already on. If you enable a schedule a minute after Bedtime, the schedule waits for the next Bedtime to start an off side. Repeated requests to turn on an enabled schedule respect holds and manual shutoffs.
 
-Within a curve, only the bedtime timer can start an off side. A start requires recent reports with clear fault, safety and water checks. If both sides are due together, the integration sets both targets in one command. It waits for confirmation before turning on a stopped hub. If shared power might also start an unscheduled side, the integration blocks the start. Check the settings and use **Bed settings → Turn off both sides** to clear both sides before retrying.
+Bedtime is the only schedule point that can start an off side. Bedtime uses the held temperature for **Until I cancel**. Otherwise its target takes precedence over a temperature you [saved while that side was off](controls.md#climate-controls-and-actions). A start requires recent reports with clear fault, safety and water checks. If both sides are due together, the integration sets both targets in one command. It waits for confirmation before turning on a stopped hub. If shared power might also start an unscheduled side, the integration blocks the start. Open the bed’s device page in Home Assistant and press **Turn off both sides** before retrying.
 
-If the connection drops during a change, the integration checks the first fresh report and retries only missing steps. For example, if the bedtime target was accepted but shared power is still off, it rechecks the schedule and safety readings before starting the hub. Turning off **Follow curve**, skipping the night or manually switching off that side cancels a delayed start.
+If the connection drops during a change, the integration checks the first fresh report and retries only missing steps. For example, if the bedtime target was accepted but shared power is still off, it rechecks the schedule and safety readings before starting the hub. Turning off **Schedule** or manually switching off that side cancels a delayed start.
 
-The [Follow occupancy switch](../README.md#follow-occupancy) applies to the whole bed. Bedtime starts each scheduled side regardless of occupancy. While a curve is running, including during a hold, occupancy changes leave its targets and power alone. If the last person leaves at 6:45 AM and the last active curve wakes at 7 AM, the default 30-second countdown starts at 7 AM. If anyone returns before 7:00:30, the bed stays on.
+The [Follow occupancy switch](../README.md#follow-occupancy) applies to the whole bed. Bedtime starts each scheduled side regardless of occupancy. The whole-bed shutoff countdown waits until the last active night reaches Wake-up. Daytime turns off each scheduled side separately, without the delay. If the bed is empty and one side wakes at 7 AM and the other at 8 AM, each turns off at its own wake time.
 
-Near bedtime the schedule takes priority. The integration leaves 20 seconds per command for the hub to reply. It defers shutoff if bedtime is within 20 seconds and leaves startup to the curve if there is too little time to finish it first (up to 40 seconds for two commands). Skipping a curve leaves **Follow occupancy** unchanged.
+Near bedtime the schedule takes priority. The integration leaves 20 seconds per command for the hub to reply. It defers shutoff if bedtime is within 20 seconds and leaves startup to the schedule if there is too little time to finish it first (up to 40 seconds for two commands).
 
-Times use Home Assistant's configured time zone. A repeated local time runs on its first occurrence. A missing time moves forward to the first valid instant. If several points coincide, the last one wins. Changing the configured time zone pauses active plans.
+Times use Home Assistant's configured time zone. A repeated local time runs on its first occurrence. A missing time moves forward to the first valid instant. If several points coincide, the last target wins. A point that lands on the Daytime shutoff updates the saved target and leaves the side off. Changing the configured time zone pauses active plans.
 
 ## After an update
 
-Existing half-degree Celsius points round up once when the integration loads. For example, 20.5 °C becomes 21 °C. Your times, holds, skips and safety pauses stay in place. Rounding sends no command to the bed.
+**Existing Gradual schedules** still change the target by 1 °F or 1 °C at a time, even after you edit or copy points. To change only at the listed times, tap **Use point times**, then **Save**. Tap **Cancel** to discard the change. Only Gradual schedules show this option.
 
-Older four-point curves gain a Daytime point with the same temperature as Wake-up. Its deadline is two hours later, or one minute before the next bedtime if that comes first. If Wake-up was already one minute before bedtime, it moves one minute earlier along with any directly adjacent points. Bedtime stays fixed. Existing five-point curves keep their settings.
+**Daytime now turns that side off.** Existing schedules keep their times and temperatures. Check the Daytime deadline on each enabled schedule. The Daytime temperature is now the next-start setting.
 
-Restart Home Assistant and refresh the dashboard. Your points, curve shape and Follow switches carry over.
+Existing half-degree Celsius points round up once when the integration loads. For example, 20.5 °C becomes 21 °C. Your times, holds, manual shutoffs and safety pauses stay in place. Rounding sends no command to the bed.
 
-**Coming from v0.8.2 or earlier?** Those versions saved the Follow switch without recording holds, skips or safety pauses. To prevent an unexpected start, enabled schedules stay paused for this upgrade. Open **Schedule** on each side, check the bedtime and temperature, then tap **Resume** once. On a running side during the night, Resume applies the current target immediately. Future [routine restarts](#after-a-restart) need no action.
+Older four-point schedules gain a Daytime point with the same temperature as Wake-up. Its deadline is two hours later, or one minute before the next bedtime if that comes first. If Wake-up was already one minute before bedtime, it moves one minute earlier along with any directly adjacent points. Bedtime stays fixed. Existing five-point schedules keep their settings.
 
-Turn off **Follow curve** to leave a schedule disabled. If you set up separate routines for power or temperature changes, disable any that would conflict. The integration leaves existing Home Assistant routines untouched.
+Restart Home Assistant and refresh the dashboard. Your points, timing and schedule switches carry over. Existing entity IDs keep working.
+
+**Coming from v0.8.2 or earlier?** Those versions saved the schedule switch state without recording holds, manual shutoffs or safety pauses. To prevent an unexpected start, enabled schedules stay paused for this upgrade. Open **Schedule** on each side, check the bedtime and temperature, then tap **Resume** once. On a running side during the night, Resume applies the current target immediately. Future [routine restarts](#after-a-restart) need no action.
+
+If you set up separate routines for power or temperature changes, disable any that would conflict. The integration leaves existing Home Assistant routines untouched.
 
 ## Entity and action reference
 
-Each side exposes a **Follow** switch, a **curve phase** sensor and a **next curve change** timestamp sensor. The timestamp is unknown when no change is pending. Phase attributes include `status`, `active`, `starts_at_bedtime`, `daytime_pending`, `curve`, `revision`, `planned_temperature`, `next_at` and `next_temperature`. The `scheduled` status shows the next automatic start for an off side. The `starting` status means the hub is powering up. The two temperature attributes are in °C. Points in `curve` use the unit specified there.
+Home Assistant exposes **Left schedule** and **Right schedule** switches. Each side also has a schedule phase sensor and a timestamp sensor for its next change. The timestamp is unknown when no change is pending. The phase sensor carries the saved `curve`, `revision`, `status`, `active` and `starts_at_bedtime` attributes.
 
-When `daytime_pending` is true, the phase is `wake_up` and `next_at` is the **latest** time for the change. After either trigger, the phase becomes `daytime` and the timestamp advances to the next bedtime.
+- An extra point reports phase `custom` with the chosen `phase_name`. Use the zero-based `point_index` to distinguish repeated names.
+- `next_action` is `on`, `temperature`, `off` or null. `next_at` is the next timer. For a point after the Daytime deadline, `next_action` is `temperature`. Without a hold, the status for that point is `scheduled` if the side is off or `waiting` if it’s running. `starting` means the hub is powering up.
+- Both durations report `status: hold`. **Until I cancel** also sets `hold_until_cancelled` to true and the phase to `hold`. The next timer checks for Wake-up or controls power. Skipped temperature points do not run. The climate entity shows the held target.
+- `daytime_pending` becomes true at Wake-up. While extra points remain, `next_at` can still be a temperature change. When `next_action` is `off`, the timestamp is the **latest** shutoff time. After confirmation, the phase becomes `daytime` unless **Until I cancel** remains in effect. The next timer is the first applicable point after the deadline, or Bedtime if there are none.
+- `planned_temperature` and `next_temperature` are in °C. The latter is null for a shutoff. Points in `curve` use the unit specified there.
 
-All curve actions target a Follow switch. Use `switch.turn_on` and `switch.turn_off` to enable and disable following. The integration also exposes `orion_sleep_local.hold_curve`, `orion_sleep_local.resume_curve` and `orion_sleep_local.skip_tonight`.
+Target the schedule switch for the side you want to control. Use `switch.turn_on` and `switch.turn_off` to enable and disable its schedule.
 
-The `save_curve` action requires all five points in whole degrees. If a script or automation sends half degrees, update those values before calling the action. To save through **Developer tools → Actions**, replace the example switch ID with your entity. An optional `expected_revision` rejects a stale edit.
+- `orion_sleep_local.hold_curve` keeps the current target until the next applicable point by default. Set the optional boolean `until_cancelled` to `true` for **Until I cancel** or `false` to return to a timed hold. Both skip intermediate Gradual changes.
+- `orion_sleep_local.resume_curve` ends either hold or restores a schedule after a manual shutoff or safety pause.
+
+The **Save schedule** action (`orion_sleep_local.save_curve`) takes all five built-in points in order, with whole-degree temperatures. Give every point a distinct local time. Include a `name` key only on extra points. Use `name: ""` for an automatic name. The action sorts named points from Bedtime, so you can list them in any order. To save through **Developer tools → Actions**, replace the example switch ID with your entity. Older installations may still use an ID such as `switch.bedroom_follow_left_curve`. Omit `mode` to use `steps` for a new schedule or keep an existing schedule’s timing. An optional `expected_revision` rejects a stale edit.
 
 ```yaml
 action: orion_sleep_local.save_curve
 target:
-  entity_id: switch.bedroom_follow_left_curve
+  entity_id: switch.bedroom_left_schedule
 data:
   unit: "°F"
-  mode: steps
   points:
-    - {time: "22:30", temperature: 68}
-    - {time: "01:00", temperature: 66}
-    - {time: "04:30", temperature: 69}
-    - {time: "07:00", temperature: 74}
+    - {time: "22:45", temperature: 78}
+    - {time: "23:45", temperature: 76, name: "Wind down"}
+    - {time: "01:30", temperature: 74}
+    - {time: "05:00", temperature: 76}
+    - {time: "07:30", temperature: 80}
+    - {time: "08:15", temperature: 77, name: "Snooze"}
     - {time: "09:00", temperature: 72}
 ```

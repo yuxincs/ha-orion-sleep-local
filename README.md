@@ -1,6 +1,6 @@
 # Orion Sleep Local
 
-Control your Orion Sleep topper from Home Assistant. Set a temperature for each side, schedule overnight changes and see which side is occupied.
+Control your Orion Sleep topper from Home Assistant. Set a temperature for each side, schedule changes throughout the day and night and see which side is occupied.
 
 > **Local MQTT only.** This unofficial integration can’t connect through Orion’s cloud. You’ll need to point the bed’s hub at your own MQTT broker using [local DNS](#1-connect-the-bed).
 >
@@ -8,7 +8,7 @@ Control your Orion Sleep topper from Home Assistant. Set a temperature for each 
 
 [Set up your bed](#1-connect-the-bed) · [Offline demo](https://github.com/yuxincs/ha-orion-sleep-local/releases/latest/download/orion-sleep-preview.html) · [Latest release](https://github.com/yuxincs/ha-orion-sleep-local/releases/latest)
 
-<img src="docs/orion-sleep-card.png" width="390" alt="Orion Sleep dashboard showing two temperature controls, occupancy on the pillows and a separate curve for each side.">
+<img src="docs/orion-sleep-card.png" width="390" alt="Orion Sleep dashboard showing two temperature controls, occupancy on the pillows and a separate schedule for each side.">
 
 To try the card before changing your network, download the offline demo and open the HTML file in a browser. It uses a simulated bed.
 
@@ -39,7 +39,7 @@ Restart Home Assistant and open **Settings → Devices & services → Add integr
 | **Connect to a separate broker** | You set up a broker for the bed. Enter its local address, credentials and the port reserved for Home Assistant (**1884** in our example). |
 | **Use Home Assistant’s MQTT connection** | Home Assistant’s [MQTT integration](https://www.home-assistant.io/integrations/mqtt/) already has access to the bed’s reports and commands. This reuses its broker connection. |
 
-Without Home Assistant’s MQTT integration, the separate broker form opens directly. Leave **Bed serial number** blank to discover your bed. Setup sends no commands.
+Without Home Assistant’s MQTT integration, the separate broker form opens directly. Leave **Bed serial number** blank to discover your bed. Setup sends no commands. Once connected, the bed can [start and stop automatically](#follow-occupancy).
 
 ## 3. Add the dashboard card
 
@@ -49,14 +49,17 @@ The card shows the bed **from the foot, facing the pillows**. Home Assistant’s
 
 ## 4. Use the controls
 
-- **Power and temperature** — Tap the large temperature to turn that side on or off. Each tap of **−** or **+** changes the target by 1 °C or 1 °F. **Now** shows the measured pad temperature.
-- **Bed details** — Tap **•••** to see occupancy, heart rate, breathing rate and room humidity. Tap the gear for quiet mode, the hub light and **Turn off both sides**.
-- **Overnight schedule** — Tap **Schedule** under either side, adjust the times and temperatures, then tap **Save curve**. Enable **Follow curve** to start that side at bedtime, even when the bed is empty. Home Assistant runs the schedule with the dashboard closed. **Hold** and **Skip tonight** survive restarts.
-- **Daytime** — Every curve ends with this fifth point. Choose a temperature and the latest time to apply it. After **Wake-up**, the target changes when the bed is empty or at that time, whichever comes first. [See an example night](docs/temperature-curve.md#daytime).
+- **Power and temperature** — Tap the large temperature to turn that side on or off. Each tap of **−** or **+** changes the target by 1 °C or 1 °F. While a side is off, this [saves its next temperature](docs/controls.md#climate-controls-and-actions) without starting it. **Now** shows the measured pad temperature.
+- **Bed details** — Tap **•••** to see occupancy, heart rate, breathing rate and room humidity. Tap the gear for **Follow occupancy**, **Quiet mode** and **Hub light**.
+- **Daily schedule** — Tap **Schedule**, the graph or the next change under either temperature. Edit the five built-in points or use **Add point** for a named change at any unused time. Points sort automatically from Bedtime. Tap **Save**, then turn on the **Schedule** switch below the side tabs. Home Assistant runs it with the dashboard closed.
+- **Temporary changes** — With **Schedule** on, **−** and **+** hold your temperature until the next point. Tap the duration, such as **Until 3 PM**, to switch to **Until I cancel** or back. Tap the small stepped curve to edit that side’s schedule without ending the hold. Tap **×** to [resume the scheduled temperature](docs/temperature-curve.md#temporary-changes) immediately.
+- **Bedtime and Daytime** — Bedtime starts that side at the scheduled time. Daytime turns it off when the bed empties after Wake-up or at the deadline, whichever comes first. Daytime saves a temperature for the next start. [Points after the deadline](docs/temperature-curve.md#daytime) can update it without turning the bed on. **Until I cancel** keeps your temperature through Daytime and Bedtime.
 
 ### Follow occupancy
 
-Check that the pillows show occupancy reliably. Then enable **Bed settings → Follow occupancy** to start both sides when the first person gets in and turn them off after the bed stays empty for **30 seconds**. Active curves delay shutoff until wake-up. [Change the delay or use the switch in automations](docs/controls.md#follow-occupancy).
+**Follow occupancy** is on by default for new beds. If both sides are off, the first person getting in starts both sides. They turn off after the bed stays empty for **30 seconds**. Schedules take priority. Each scheduled side can shut off at Daytime without waiting for this delay.
+
+Turn it off in **Bed settings** or on the bed’s device page. Updates preserve the existing switch state. [Change the delay or use the switch in automations](docs/controls.md#follow-occupancy).
 
 ## Troubleshooting and privacy
 
@@ -79,4 +82,4 @@ Thank you to everyone who documented how Orion works locally.
 
 We [checked live readings](docs/protocol.md#evidence) on firmware 2.6.3 and tested commands with a simulated hub.
 
-[Controls and sensors](docs/controls.md) · [Temperature curves](docs/temperature-curve.md) · [Development](docs/development.md)
+[Controls and sensors](docs/controls.md) · [Temperature schedules](docs/temperature-curve.md) · [Development](docs/development.md)

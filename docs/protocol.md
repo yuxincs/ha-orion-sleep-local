@@ -80,7 +80,7 @@ Orion uses the sleeper’s left and right when lying on their back. The [communi
 
 **Swap sleep sensors** in the integration changes which sensor feeds each Home Assistant entity. The integration applies the swap after freshness and overlap checks. Occupancy, heart rate, breathing rate, availability and the overlap flag move together. Entity IDs stay the same and recorded history stays with its original entity.
 
-If the entities already read correctly, leave that setting alone. **Match pillows to Home Assistant sides** (`match_sleep_entities: true`) in the card editor places HA Left sleep readings on screen left and HA Right on screen right. This affects only that card's pillows, sleep readings and history links. Climate, curve and name assignments always follow the table above.
+If the entities already read correctly, leave that setting alone. **Match pillows to Home Assistant sides** (`match_sleep_entities: true`) in the card editor places HA Left sleep readings on screen left and HA Right on screen right. This affects only that card's pillows, sleep readings and history links. Climate, schedule and name assignments always follow the table above.
 
 #### One sleeper, two signals
 
@@ -102,7 +102,7 @@ During suspected overlap, the second occupancy entity is `unknown` with `possibl
 | Operation | Command | Evidence required in a fresh report |
 | --- | --- | --- |
 | Set one side | `SET LEFT <°C>` or `SET RIGHT <°C>` | Side enabled, target matches |
-| Set both | `SET BOTH <left °C> <right °C>` | Both enabled and both targets match together |
+| Simultaneous scheduled or occupancy start | `SET BOTH <left °C> <right °C>` | Both enabled and both targets match together |
 | Start after a confirmed target | `SYSTEM ON` | Hub reports `PENDING_ON` or `SYSTEM_ON` with matching target |
 | Disable control | `CLEAR LEFT`, `CLEAR RIGHT` or `CLEAR BOTH` | Named controls disabled |
 | Quiet mode | `FAN QUIET ON` or `FAN QUIET OFF` | Quiet mode matches |
@@ -111,11 +111,17 @@ During suspected overlap, the second occupancy entity is `unknown` with `possibl
 
 The schedule stores whole degrees in the chosen unit. The integration converts targets to Celsius for MQTT, rounds to two decimal places and checks the [published Celsius range](https://docs.orionsleep.com/api/devices). The integration sends `SYSTEM ON` only when a new target has been confirmed and the system is still off. Pending startup means the request was accepted. Heating or cooling may take longer.
 
-At bedtime, a curve can start an off side when the latest report confirms normal fault, safety and water readings. Two simultaneous starts use `SET BOTH`. Before sending `SYSTEM ON`, the integration checks that every unrequested side is disabled and that the bedtime is still valid. Other curve changes require the selected side to be running.
+A temperature-only edit on an off side writes its next target to the config entry’s `next_start_temperatures_c` option. The integration sends no MQTT command for that edit. Manual and occupancy starts use the saved value in the initial `SET`. Once a live report shows the side enabled with a valid target and shared power `PENDING_ON` or `SYSTEM_ON`, the integration discards that side’s saved value. A confirmed `SET` while shared power is off is insufficient.
 
-The fifth [Daytime point](temperature-curve.md#daytime) uses existing occupancy reports and a local timer. After wake-up, the target changes when both pads report empty or the timer fires, whichever comes first. The integration sends one ordinary `SET` for that side if the target differs.
+The climate entity exposes `target_status` as `reported`, `saved`, `pending` or `failed`. A pending request also exposes `pending_temperature_c` for display during startup. These request details stay in memory. The climate entity’s `temperature` on a running side always comes from the hub. A late matching report can clear a confirmation error without resending the command.
 
-With [Follow occupancy](../README.md#follow-occupancy) enabled, a confirmed arrival after two clear sensors can issue `SET BOTH` using the live `tec` setpoints, followed by `SYSTEM ON` if needed. A departure issues `CLEAR BOTH` only after both sensors have remained clear for the configured delay. The integration rechecks occupancy when the command reaches the front of the queue and before starting shared power. No extra MQTT subscriptions or polling are needed.
+At bedtime, a schedule can start an off side when the latest report confirms normal fault, safety and water readings. Two simultaneous starts use `SET BOTH`. Before sending `SYSTEM ON`, the integration checks that every unrequested side is disabled and that the bedtime is still valid. Bedtime is the only scheduled point that can start a side.
+
+With **Schedule** on, a manual temperature change starts a [timed hold](temperature-curve.md#temporary-changes) by default. Switching duration sends no MQTT command. Resuming restores the scheduled target. On an off side, resuming or reaching a point after the Daytime deadline only updates `next_start_temperatures_c`. **Until I cancel** skips scheduled temperatures, including custom points, and keeps the latest manual target for Bedtime.
+
+At [Daytime](temperature-curve.md#daytime), the integration sends `CLEAR LEFT` or `CLEAR RIGHT` with QoS 0 as soon as both pads report empty after Wake-up or the local deadline arrives. A fresh report with that side disabled saves its Daytime temperature in `next_start_temperatures_c`, or the held temperature for **Until I cancel**. A failed or canceled shutoff leaves the live target in place. An early Daytime ends a timed hold and skips the remaining morning points.
+
+With [Follow occupancy](../README.md#follow-occupancy) enabled, a confirmed arrival after two clear sensors can issue `SET BOTH` using each side’s saved choice or its live `tec` setpoint, followed by `SYSTEM ON` if needed. A departure issues `CLEAR BOTH` only after both sensors have remained clear for the configured delay. The integration rechecks occupancy when the command reaches the front of the queue and before starting shared power. No extra MQTT subscriptions or polling are needed.
 
 In one local recording, all five individual `CLEAR LEFT` or `CLEAR RIGHT` operations left the corresponding setpoint unchanged while disabled. The whole-bed sequence has been tested in simulation. A [community hardware test](https://github.com/tdickman/orion-sleep-local-mqtt-home-assistant/blob/main/docs/live-test-report.md) found that rebooting the hub could reset both targets. The integration reads the current targets from the hub and skips automatic startup if either is missing or invalid.
 
@@ -126,11 +132,11 @@ Requests for one bed run in sequence. Each publish has a five-second timeout fol
 The integration waits for a fresh, non-retained report from the same bed before retrying. A waiting request releases the command lock. The queue lives in memory, permits up to three attempts per request and expires requests after 60 seconds. A minute without a valid report also clears the queue. Recovery attempts use QoS 0 and never retain the command.
 
 - A matching report completes the step. For example, an accepted `SET` can be followed by `SYSTEM ON` without repeating the temperature change.
-- Newer manual requests supersede pending ones for the same controls. Recovery rechecks power, current targets, fault, water and safety readings before enabling a side. Each curve must still authorize its scheduled change.
+- Newer manual requests supersede pending ones for the same controls. Recovery rechecks power, current targets, fault, water and safety readings before enabling a side. The schedule must still authorize the change.
 - A hub reboot, integration unload or Home Assistant shutdown clears the command queue. Occupancy-based power needs a new transition after a disconnect. A retained report or a broker connection alone cannot activate a pending request.
 
 ### Schedule recovery
 
-[Follow curve](temperature-curve.md#after-a-restart) uses Home Assistant’s [config entry options](https://contributors.home-assistant.io/core/integrations/config-entries/#change-a-config-entry). Each side saves its enabled and paused state, time zone, applicable Hold, Skip or Daytime deadline in UTC, and the night of a completed Daytime change. An enabled schedule also saves the hub’s last known uptime when the settings change or the integration shuts down cleanly. Normal status reports and intermediate gradual steps cause no storage writes.
+[Schedule recovery](temperature-curve.md#after-a-restart) uses Home Assistant’s [config entry options](https://contributors.home-assistant.io/core/integrations/config-entries/#change-a-config-entry). Each side saves its enabled and paused state, time zone and the night of a completed Daytime shutoff. Home Assistant stores **Until I cancel** separately from the UTC deadlines for timed holds, manual shutoffs and pending Daytime changes. For schedules with points after Wake-up, Home Assistant records the confirmed morning target on a hold or clean shutdown. On restart, it can distinguish a missed change from a manual override. An enabled schedule also saves the hub’s last known uptime when the settings change or the integration shuts down cleanly. Normal status reports and intermediate steps in older Gradual schedules cause no storage writes.
 
 A fresh status with complete safety readings must arrive before timers are armed. If a saved uptime is available, the integration waits for a live uptime to compare. A lower value indicates a hub reboot and pauses the schedules. Uptime alone cannot identify every reboot during an outage. Changing the time zone also requires a manual Resume.
