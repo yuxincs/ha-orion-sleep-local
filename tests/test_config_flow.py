@@ -13,7 +13,7 @@ from pytest_homeassistant_custom_component.common import (
     async_fire_mqtt_message,
 )
 
-from custom_components.orion_sleep_local.const import DOMAIN
+from custom_components.orion_sleep_local.const import CONF_FOLLOW_OCCUPANCY, DOMAIN
 
 BROKER = {"host": "broker.test", "port": 8883, "ssl": True}
 LOGIN = {"username": "demo", "password": "test-only"}
@@ -92,6 +92,7 @@ async def test_select_live_bed(hass: HomeAssistant, broker) -> None:
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["result"].unique_id == "BED_B"
+    assert result["result"].options[CONF_FOLLOW_OCCUPANCY] is True
     assert result["data"] == BROKER | LOGIN | {"serial": "BED_B"}
 
 
@@ -110,6 +111,7 @@ async def test_shared_mqtt(hass: HomeAssistant, mqtt_mock) -> None:
     result = await flow.async_configure(result["flow_id"], {"serial": " BED_A "})
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["data"] == {"serial": "BED_A"}
+    assert result["result"].options[CONF_FOLLOW_OCCUPANCY] is True
     mqtt_mock.async_publish.assert_not_called()
 
 
@@ -160,9 +162,17 @@ async def test_broker_errors(hass: HomeAssistant, broker, failure, reason) -> No
     assert not hass.config_entries.async_entries(DOMAIN)
 
 
-async def test_reconfigure_keeps_serial(hass: HomeAssistant, broker) -> None:
+@pytest.mark.parametrize(
+    "options", [{}, {CONF_FOLLOW_OCCUPANCY: False}, {CONF_FOLLOW_OCCUPANCY: True}]
+)
+async def test_reconfigure_keeps_serial_and_occupancy_setting(
+    hass: HomeAssistant, broker, options
+) -> None:
     entry = MockConfigEntry(
-        domain=DOMAIN, unique_id="BED_A", data=BROKER | LOGIN | {"serial": "BED_A"}
+        domain=DOMAIN,
+        unique_id="BED_A",
+        data=BROKER | LOGIN | {"serial": "BED_A"},
+        options=options,
     )
     entry.add_to_hass(hass)
     flow = hass.config_entries.flow
@@ -181,6 +191,7 @@ async def test_reconfigure_keeps_serial(hass: HomeAssistant, broker) -> None:
     await hass.async_block_till_done()
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
+    assert entry.options == options
     client.subscribe.assert_awaited_once_with("orion/BED_A/out", qos=1)
     assert entry.data == {
         "host": "new.test",

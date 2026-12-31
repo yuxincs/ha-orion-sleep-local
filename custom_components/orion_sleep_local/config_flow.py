@@ -23,6 +23,7 @@ from homeassistant.helpers import selector
 from .broker import Broker
 from .const import (
     CONF_AUTO_OFF_DELAY,
+    CONF_FOLLOW_OCCUPANCY,
     CONF_SERIAL,
     CONF_SWAP_SLEEP_SENSORS,
     DEFAULT_AUTO_OFF_DELAY,
@@ -172,8 +173,12 @@ class OrionConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             self._abort_if_unique_id_mismatch()
             return self.async_update_reload_and_abort(self._original, data=self._config)
         self._abort_if_unique_id_configured()
+        # Set the initial switch only for newly added beds. Older entries
+        # may have no saved value because automatic power used to start off.
         return self.async_create_entry(
-            title=f"Orion Sleep {serial[-6:]}", data=self._config
+            title=f"Orion Sleep {serial[-6:]}",
+            data=self._config,
+            options={CONF_FOLLOW_OCCUPANCY: True},
         )
 
 
