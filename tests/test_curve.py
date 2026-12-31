@@ -6,7 +6,13 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from custom_components.orion_sleep_local.curve import PHASES, Curve, Snapshot
+from custom_components.orion_sleep_local.curve import (
+    MAX_CURVE_POINTS,
+    MAX_POINT_NAME,
+    PHASES,
+    Curve,
+    Snapshot,
+)
 
 NY = ZoneInfo("America/New_York")
 
@@ -202,9 +208,10 @@ def test_invalid_legacy_night_cannot_become_a_valid_profile():
         Curve.parse(raw, from_storage=True)
 
 
-def test_require_aware_clock():
+@pytest.mark.parametrize("method", [Curve.at, Curve.next_idle])
+def test_require_aware_clock(method):
     with pytest.raises(ValueError):
-        Curve.parse(profile()).at(datetime(2026, 1, 2, 22))
+        method(Curve.parse(profile()), datetime(2026, 1, 2, 22))
 
 
 def test_exact_phases_across_midnight_and_daytime_hold():
@@ -218,6 +225,8 @@ def test_exact_phases_across_midnight_and_daytime_hold():
         expected = Snapshot(
             night=date(2026, 1, 1),
             phase=phase,
+            point_index=i,
+            after_wake=phase == "wake_up",
             target=targets[i],
             phase_at=boundaries[i].astimezone(UTC),
             next_at=end.astimezone(UTC),
@@ -238,6 +247,237 @@ def test_exact_phases_across_midnight_and_daytime_hold():
     assert tomorrow.phase == "bedtime"
     with pytest.raises(FrozenInstanceError):
         tomorrow.target = 37
+
+
+def test_custom_points_keep_fixed_phase_identity_and_default_names():
+    raw = profile()
+    points = raw["points"]
+    points.insert(1, {"time": "22:30", "temperature": 22, "name": ""})
+    points.insert(3, {"time": "00:15", "temperature": 18, "name": "  Deep sleep  "})
+    points.insert(5, {"time": "05:45", "temperature": 24, "name": " "})
+    points.insert(7, {"time": "08:00", "temperature": 25, "name": "Point 1"})
+    curve = Curve.parse(raw)
+    saved = curve.as_dict()
+    assert [p["name"] for p in saved["points"] if "name" in p] == [
+        "Point 2",
+        "Deep sleep",
+        "Point 3",
+        "Point 1",
+    ]
+    assert [p for p in saved["points"] if "name" not in p] == profile()["points"]
+    assert Curve.parse(saved, from_storage=True) == curve
+    assert curve.wake_index == 6
+
+    night = date(2026, 1, 1)
+    assert curve.phase_time(night, "wake_up", UTC) == datetime(
+        2026, 1, 2, 7, tzinfo=UTC
+    )
+    current = curve.at(datetime(2026, 1, 1, 22, tzinfo=UTC))
+    for index, phase in enumerate(
+        (
+            "bedtime",
+            "custom",
+            "early_night",
+            "custom",
+            "late_night",
+            "custom",
+            "wake_up",
+            "custom",
+        )
+    ):
+        point = saved["points"][index]
+        assert current.night == night
+        assert current.phase == phase
+        assert current.point_index == index
+        assert current.phase_name == point.get("name")
+        assert current.target == point["temperature"]
+        assert current.after_wake == (index >= curve.wake_index)
+        current = curve.at(current.next_at)
+    assert current.phase == "bedtime"
+    assert current.night == night + timedelta(days=1)
+
+
+@pytest.mark.parametrize(
+    "name", [None, 1, [], "A" * 33, "Bed\nside", "a\x00b", "\ud800"]
+)
+def test_invalid_custom_name(name):
+    raw = profile()
+    raw["points"].insert(2, {"time": "01:00", "temperature": 20, "name": name})
+    with pytest.raises(ValueError):
+        Curve.parse(raw)
+
+
+@pytest.mark.parametrize("from_storage", [False, True])
+def test_point_and_name_limits(from_storage):
+    raw = profile()
+    raw["points"][1:1] = [
+        {"time": f"22:{n:02d}", "temperature": 20, "name": "🌙" * MAX_POINT_NAME}
+        for n in range(1, MAX_CURVE_POINTS - len(raw["points"]) + 1)
+    ]
+    assert Curve.parse(raw, from_storage=from_storage).as_dict() == raw
+    raw["points"].insert(-1, {"time": "08:00", "temperature": 19, "name": "Extra"})
+    with pytest.raises(ValueError):
+        Curve.parse(raw, from_storage=from_storage)
+
+
+@pytest.mark.parametrize("from_storage", [False, True])
+def test_named_points_sort_from_bedtime_without_changing_fixed_phases(from_storage):
+    raw = profile()
+    fixed = raw["points"]
+    raw["points"] = [
+        {"time": "21:30", "temperature": 25, "name": ""},
+        *fixed[:2],
+        {"time": "10:00", "temperature": 22, "name": " "},
+        *fixed[2:],
+        {"time": "00:15", "temperature": 17, "name": "Point 1"},
+        {"time": "08:30", "temperature": 24, "name": "Snooze"},
+    ]
+    curve = Curve.parse(raw, from_storage=from_storage)
+    saved = curve.as_dict()["points"]
+    assert [p for p in saved if "name" not in p] == fixed
+    assert [(p["time"], p["name"]) for p in saved if "name" in p] == [
+        ("00:15", "Point 1"),
+        ("08:30", "Snooze"),
+        ("10:00", "Point 2"),
+        ("21:30", "Point 3"),
+    ]
+    assert curve.wake_index == 4 and curve.daytime_index == 6
+    assert Curve.parse(curve.as_dict(), from_storage=True) == curve
+
+    # Sorting custom points must not fix a malformed sequence of fixed phases.
+    fixed[2]["time"] = "07:30"
+    with pytest.raises(ValueError, match="Times must increase"):
+        Curve.parse(raw, from_storage=from_storage)
+
+
+@pytest.mark.parametrize("clock", ["22:00", "03:00", "09:00", "12:00"])
+def test_custom_times_cannot_repeat_fixed_or_named_points(clock):
+    raw = profile()
+    raw["points"].append({"time": "12:00", "temperature": 22, "name": "Lunch"})
+    raw["points"].insert(0, {"time": clock, "temperature": 20, "name": "Extra"})
+    with pytest.raises(ValueError):
+        Curve.parse(raw)
+
+
+@pytest.mark.parametrize("from_storage", [False, True])
+def test_fixed_phases_cannot_be_named_or_replaced(from_storage):
+    for size in (4, 5):
+        points = profile()["points"][:size]
+        points[1]["name"] = "Missing early night"
+        with pytest.raises(ValueError):
+            Curve.parse(profile() | {"points": points}, from_storage=from_storage)
+
+
+def test_custom_gradual_points_before_and_after_wake_never_ramp_to_daytime():
+    raw = profile(mode="gradual", targets=(20, 21, 20, 20, 31))
+    raw["points"].insert(1, {"time": "22:30", "temperature": 22, "name": "Reading"})
+    raw["points"].insert(-1, {"time": "08:00", "temperature": 18, "name": "Snooze"})
+    curve = Curve.parse(raw)
+    first = curve.at(datetime(2026, 1, 1, 22, 15, tzinfo=UTC))
+    assert first.target == 21 and first.next_target == 22
+    assert curve.at(first.next_at).phase_name == "Reading"
+    wake = curve.at(datetime(2026, 1, 2, 7, tzinfo=UTC))
+    assert wake.next_at == datetime(2026, 1, 2, 7, 30, tzinfo=UTC)
+    assert wake.next_target == 19
+    snooze = curve.at(wake.next_phase_at)
+    assert snooze.phase_name == "Snooze" and snooze.target == 18
+    stop = curve.daytime(wake, UTC)
+    assert stop == curve.daytime(snooze, UTC)
+    assert stop.phase == "daytime" and stop.phase_name is None
+    assert stop.point_index == 6 and stop.target == 31
+    assert stop.phase_at == datetime(2026, 1, 2, 9, tzinfo=UTC)
+    assert stop.next_at == stop.next_phase_at == snooze.next_at
+    assert stop.next_at == datetime(2026, 1, 2, 22, tzinfo=UTC)
+    assert stop.next_target == stop.next_phase_target == 20
+
+
+def test_idle_points_are_discrete_across_midnight_even_in_gradual_mode():
+    raw = profile(
+        times=("04:00", "06:00", "10:00", "14:00", "16:00"),
+        targets=(68, 66, 69, 74, 77),
+        mode="gradual",
+        unit="°F",
+    )
+    raw["points"].extend(
+        [
+            {"time": "02:00", "temperature": 86, "name": "Before bed"},
+            {"time": "15:00", "temperature": 72, "name": "Snooze"},
+            {"time": "23:30", "temperature": 80, "name": "Evening"},
+        ]
+    )
+    curve = Curve.parse(raw)
+    start = datetime(2026, 1, 1, 4, tzinfo=NY)
+    wake = curve.at(start + timedelta(hours=10))
+    assert wake.next_at == datetime(2026, 1, 1, 19, 30, tzinfo=UTC)
+    assert wake.next_target == 22.78  # Gradual changes still run before Daytime.
+    snooze = curve.at(start + timedelta(hours=11))
+    stop = curve.daytime(snooze, NY)
+    assert stop.point_index == curve.daytime_index == 5
+    assert stop.target == 25
+    assert stop.phase_at == datetime(2026, 1, 1, 21, tzinfo=UTC)
+    assert curve.at(stop.phase_at.astimezone(NY)) == snooze
+
+    first = curve.next_idle(start)
+    assert first == curve.next_idle(wake.phase_at.astimezone(NY))
+    assert first == curve.next_idle(stop.phase_at.astimezone(NY))
+    assert first.phase_at == datetime(2026, 1, 2, 4, 30, tzinfo=UTC)
+    assert first.phase_name == "Evening" and first.target == 26.67
+    assert first.point_index == 6 and first.after_wake
+    assert first.night == start.date()
+    second = curve.next_idle(first.phase_at.astimezone(NY))
+    assert second.phase_at == datetime(2026, 1, 2, 7, tzinfo=UTC)
+    assert second.phase_name == "Before bed" and second.target == 30
+    assert second.point_index == 7 and second.after_wake
+    assert second.night == start.date()
+    bedtime = curve.next_idle(second.phase_at.astimezone(NY))
+    assert bedtime.phase_at == datetime(2026, 1, 2, 9, tzinfo=UTC)
+    assert bedtime.phase == "bedtime" and bedtime.target == 20
+    assert bedtime.night == start.date() + timedelta(days=1)
+    for previous, following in (
+        (snooze, first),
+        (stop, first),
+        (first, second),
+        (second, bedtime),
+    ):
+        assert previous.next_at == previous.next_phase_at == following.phase_at
+        assert previous.next_target == previous.next_phase_target == following.target
+        assert curve.at(following.phase_at.astimezone(NY)) == following
+
+
+def test_idle_points_coalesce_in_a_spring_gap_and_do_not_repeat_in_autumn():
+    raw = profile(times=("18:00", "19:00", "20:00", "21:00", "22:00"))
+    raw["points"].extend(
+        [
+            {"time": "01:30", "temperature": 21, "name": "First"},
+            {"time": "02:10", "temperature": 23, "name": "Second"},
+            {"time": "02:40", "temperature": 25, "name": "Third"},
+        ]
+    )
+    curve = Curve.parse(raw)
+    before = datetime(2026, 3, 8, 1, 59, tzinfo=NY)
+    event = curve.next_idle(before)
+    assert (
+        event.phase_at
+        == curve.at(before).next_at
+        == datetime(2026, 3, 8, 7, tzinfo=UTC)
+    )
+    assert event.phase_name == "Third" and event.target == 25
+    assert curve.next_idle(event.phase_at.astimezone(NY)).phase == "bedtime"
+    first = datetime(2026, 11, 1, 1, 15, tzinfo=NY)
+    assert curve.next_idle(first).phase_name == "First"
+    assert curve.next_idle(first.replace(fold=1)).phase_name == "Second"
+
+
+def test_custom_point_sharing_a_dst_gap_with_wake_keeps_the_daytime_window():
+    raw = profile(times=("20:00", "21:00", "22:00", "02:10", "04:00"))
+    raw["points"].insert(-1, {"time": "02:45", "temperature": 23, "name": "Snooze"})
+    curve = Curve.parse(raw)
+    before = curve.at(datetime(2026, 3, 8, 1, 59, tzinfo=NY))
+    assert before.next_at == curve.phase_time(before.night, "wake_up", NY)
+    assert before.next_target == 23
+    after = curve.at(before.next_at.astimezone(NY))
+    assert after.phase_name == "Snooze" and after.after_wake
+    assert curve.daytime(after, NY).phase_at == datetime(2026, 3, 8, 8, tzinfo=UTC)
 
 
 def test_gradual_targets_in_both_directions_and_flat_segments():
@@ -396,8 +636,10 @@ def test_skipped_bedtime_preserves_hold_then_uses_the_first_effective_target():
     assert hold.phase == "wake_up" and hold.target == 23
     assert hold.next_at == curve.phase_time(date(2026, 3, 8), "bedtime", NY)
     resumed = curve.at(hold.next_at.astimezone(NY))
+    assert resumed == curve.next_idle(hold.phase_at.astimezone(NY))
     assert resumed.phase == "late_night"
     assert resumed.target == hold.next_target == 19
+    assert curve.daytime(hold, NY).next_target == resumed.target
 
 
 def test_gradual_dst_changes_use_elapsed_time():
