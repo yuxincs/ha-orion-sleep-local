@@ -12,13 +12,15 @@ Once you’ve [added the card](../README.md#3-add-the-dashboard-card), you can u
 
 The editor lets you choose a bed, set a title, name each side, and hide heart and breathing rates. With multiple beds, select one per card. Renaming an entity in Home Assistant won’t break the card.
 
+<img src="bed-details.png" width="390" alt="Expanded card showing heart and breathing rates below each occupied pillow and room humidity in the header">
+
 - **Sky** — The background follows the time of day in Home Assistant’s time zone, just like the [schedule editor](temperature-curve.md). Stars fade out in the morning and return in the evening.
 - **Temperatures** — The large number shows the target rounded to the nearest degree. **Now** shows the measured pad temperature. Gray means the side is off or unavailable.
 - **Pillows** — A person icon means occupied. A clear pillow means empty. A dash means uncertain or unavailable. Open **Bed details** to see whether the two sensors may be picking up the same sleeper. Occupancy is independent of heating, cooling and power.
 - **Bedding** — Blue light moves toward the foot for cooling and coral light moves toward the pillows for heating. The card [estimates demand](protocol.md#bedding-animation) from confirmed readings. Actual heater and cooler activity is unverified. Enable reduced motion on your device to keep the colors still.
 - **Controls** — Tap the large temperature to turn that side on or off. An off side shows its next temperature in gray. Tap **−** or **+** to change it by 1 °C or 1 °F. The change takes effect immediately on a running side and stays in Home Assistant on an off side. For example, a target of 21.5 °C displays as 22 °C. Tap **+** to set 23 °C. Consecutive taps send one request after a brief pause. To open Home Assistant’s climate panel, tap **•••** and then the **Now** reading.
 - **Schedule** — Tap the schedule under either temperature to edit that side. Edit a time, drag a temperature dot or tap **Add point** to insert a named change. **Copy from …** loads the other side’s points for review. Tap **Save**, then turn on the **Schedule** switch to run it. [See the timing and override guide](temperature-curve.md).
-- **Bed details (•••)** — See occupancy, heart rate, breathing rate and room humidity. Tap a reading for its history. Tap the up arrow or press Escape to collapse the details.
+- **Bed details (•••)** — Each occupied side shows heart rate in beats per minute and breathing rate in breaths per minute on the bedding. A dash marks a missing reading. Empty or uncertain sides show no rates. Room humidity appears in the header. Tap a reading for its history. Tap the up arrow or press Escape to collapse the details.
 - **Bed settings (gear)** — Toggle [**Follow occupancy**](#follow-occupancy) and **Quiet mode**. Open **Hub light** to adjust color and brightness. Tap outside the popup or press Escape to close it.
 
 ## Left and right

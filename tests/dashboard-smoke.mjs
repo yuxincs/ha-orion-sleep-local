@@ -337,6 +337,11 @@ try {
   await expect(leftPillow).toHaveAccessibleName("Left side empty");
   await expect(target).toHaveText("22°C");
   await control("Bed details").click();
+  await expect(card.locator(".bed-scene #left-vitals")).toBeHidden();
+  await expect(card.locator(".bed-scene #right-vitals button")).toHaveText([
+    "68",
+    "15",
+  ]);
   await expect(control("Right heart rate, 68 bpm")).toBeVisible();
   await expect(
     control("Right breathing rate, 15 breaths per minute"),
@@ -398,6 +403,11 @@ try {
   await expect(leftPillow).toHaveAccessibleName("Left side occupied");
   await expect(rightPillow).toHaveAccessibleName("Right side empty");
   await control("Bed details").click();
+  await expect(card.locator(".bed-scene #left-vitals button")).toHaveText([
+    "68",
+    "15",
+  ]);
+  await expect(card.locator(".bed-scene #right-vitals")).toBeHidden();
   await expect(control("Left heart rate, 68 bpm")).toBeVisible();
   await expect(
     control("Left breathing rate, 15 breaths per minute"),

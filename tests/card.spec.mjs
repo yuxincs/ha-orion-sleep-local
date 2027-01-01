@@ -12,6 +12,7 @@ const action = (page, name) => page.getByRole("button", { name, exact: true });
 const holdDuration = (page, name) =>
   action(page, "Hold " + name + " until cancelled");
 const zone = (page, side = "left") => page.locator(`[data-side="${side}"]`);
+const bedVitals = (page, side) => page.locator(`.bed-scene #${side}-vitals`);
 const published = (page) => page.evaluate(() => calls);
 const bedSettings = (page) =>
   page.getByRole("dialog", { name: "Bed settings", exact: true });
@@ -102,7 +103,7 @@ test("registers once, offers a native visual form and selects this integration o
   await expect(page.locator("orion-sleep-card header h2")).toHaveText(
     "<i>Bed</i>",
   );
-  await expect(zone(page).locator(".vitals")).toBeHidden();
+  await expect(page.locator(".vitals:visible")).toHaveCount(0);
   await expect(zone(page).locator("h3")).toHaveText("Right");
   await action(page, "Right power, target 68°F").click();
   await page.evaluate(() =>
@@ -336,6 +337,55 @@ test("shows independent occupancy directly on the pillows without opening detail
   expect(await published(page)).toEqual([]);
 });
 
+test("places tappable rates under each pillow only while details are open", async ({
+  page,
+}) => {
+  const details = action(page, "Bed details");
+  const rates = page.locator(".bed-scene .vitals button:visible");
+  await expect(rates).toHaveCount(0);
+  await details.click();
+  await page.evaluate(() => update("left_heart", "123"));
+  await expect(rates).toHaveText(["123", "14", "64", "16"]);
+  await expect(page.locator(".zones .vitals")).toHaveCount(0);
+  // WebKit's Playwright bounds include the full SVG blur filter region.
+  // Measure the artwork itself to check the gap below each pillow.
+  const bounds = (locator) =>
+    locator.evaluate((el) => el.getBoundingClientRect().toJSON());
+  for (const width of [241, 265, 320, 360, 390, 620]) {
+    await page.setViewportSize({ width: width + 24, height: 840 });
+    await page
+      .locator("main")
+      .evaluate((el, w) => (el.style.width = w + "px"), width);
+    const bed = await bounds(page.locator("svg.bed"));
+    const seam = bed.x + (bed.width * 207) / 400;
+    const foot = bed.y + (bed.height * 129) / 184;
+    for (const side of ["left", "right"]) {
+      const cushion = await bounds(pillow(page, side));
+      const values = bedVitals(page, side);
+      const box = await bounds(values);
+      expect(box.top).toBeGreaterThan(cushion.bottom);
+      expect(box.bottom).toBeLessThan(foot);
+      expect(box.x).toBeLessThan(cushion.x + cushion.width / 2);
+      expect(box.right).toBeGreaterThan(cushion.x + cushion.width / 2);
+      if (side === "left") expect(box.right).toBeLessThan(seam);
+      else expect(box.x).toBeGreaterThan(seam);
+      for (const button of await values.locator("button").all()) {
+        const target = await bounds(button);
+        expect(target.width).toBeGreaterThanOrEqual(44);
+        expect(target.height).toBeGreaterThanOrEqual(44);
+      }
+    }
+  }
+  await page.evaluate(() => update("left_breathing", "unknown"));
+  await expect(rates).toHaveText(["123", "—", "64", "16"]);
+  await expect(action(page, "Sam breathing rate, unavailable")).toBeDisabled();
+  await action(page, "Sam heart rate, 123 bpm").focus();
+  await page.keyboard.press("Escape");
+  await expect(details).toBeFocused();
+  await expect(rates).toHaveCount(0);
+  expect(await published(page)).toEqual([]);
+});
+
 test("always matches HA sleep entities to screen sides without moving climate controls or curves", async ({
   page,
 }) => {
@@ -380,7 +430,7 @@ test("always matches HA sleep entities to screen sides without moving climate co
     await expect(page.getByRole("dialog")).toContainText(id);
     await page.getByText("Done", { exact: true }).click();
   }
-  await expect(action(page, "Left heart rate, unavailable")).toBeDisabled();
+  await expect(bedVitals(page, "left")).toBeHidden();
   await expect(action(page, "Left power, target 78°F")).toBeVisible();
   await openCurve(page, "Left");
   await expect(degree(page, "Bedtime")).toHaveValue("78");
@@ -411,7 +461,7 @@ test("ignores both legacy pillow settings through overlap and registry updates",
     card.hass = hass = { ...hass, entities: entries };
   });
   await expectPillow(page, "left", "unknown");
-  await expect(action(page, "Sam heart rate, unavailable")).toBeDisabled();
+  await expect(bedVitals(page, "left")).toBeHidden();
   await page.evaluate(() => {
     card.hass = hass = { ...hass, entities };
     card.setConfig({ ...card.config, match_sleep_entities: false });
@@ -478,14 +528,21 @@ test("explains a possible echo without showing a second sleeper or stale vitals"
   await expect(suspect.locator(".occupancy")).toHaveText("Signal overlap");
   await expect(zone(page, "right").locator(".occupancy")).toHaveText("In bed");
   await page.evaluate(() => update("right_heart", "64"));
-  await expect(suspect.locator("[data-action=heart]")).toBeDisabled();
-  await expect(suspect.locator("[data-action=heart]")).toHaveText("—");
+  const readings = bedVitals(page, "right");
+  const heart = readings.locator("[data-action=heart]");
+  await expect(readings).toBeHidden();
+  await expect(heart).toBeDisabled();
+  await expect(heart).toHaveText("—");
   await page.evaluate(() => update("right_occupancy", "unavailable"));
   await expectPillow(page, "right", "unknown");
   await expect(suspect.locator(".occupancy")).toBeHidden();
   await page.evaluate(() => update("right_occupancy", "on"));
   await expectPillow(page, "right", "occupied");
-  await expect(suspect.locator("[data-action=heart]")).toHaveText("64");
+  await expect(heart).toBeVisible();
+  await expect(heart).toHaveText("64");
+  await page.evaluate(() => (card.hass = { ...hass, connected: false }));
+  await expect(page.locator(".vitals:visible")).toHaveCount(0);
+  await expect(heart).toHaveText("—");
   expect(await published(page)).toEqual([]);
 });
 
@@ -1270,10 +1327,10 @@ test("suppresses stale readings, reports faults and permits stopping", async ({
     update("system", "PENDING_ON");
   });
   await expect(zone(page, "right").locator(".occupancy")).toBeHidden();
+  await expect(bedVitals(page, "left")).toBeHidden();
   await expect(
-    zone(page, "right").locator("[data-action=heart]"),
-  ).toBeDisabled();
-  await expect(zone(page, "left").locator("[data-action=heart]")).toBeEnabled();
+    bedVitals(page, "right").locator("[data-action=heart]"),
+  ).toBeEnabled();
   await expect(page.getByRole("status")).toHaveText("Check water · Starting");
   await page.locator("#scenario").selectOption("fault");
   await expect(page.getByRole("status")).toHaveText("Safety fault");

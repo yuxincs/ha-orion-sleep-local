@@ -90,6 +90,7 @@
     <svg class="sky" viewBox="0 0 400 135" aria-hidden="true" preserveAspectRatio="xMidYMin slice" fill="#e9eaff">
       ${stars()}
     </svg>
+    <div class="bed-scene">
     <svg class="bed" viewBox="0 0 400 184" role="group" aria-label="Bed occupancy">
       <defs>
         <linearGradient id="base" x2="0" y2="1">
@@ -235,7 +236,15 @@
         </g>`,
         )
         .join("")}
-    </svg>`;
+    </svg>
+    ${SIDES.map(
+      (side) => `
+      <div class="vitals" id="${COLUMNS[side].pillow}-vitals" data-zone="${side}" hidden>
+        <button data-action="heart">${icon("heart")}<span></span></button>
+        <button data-action="breathing">${icon("breathing")}<span></span></button>
+      </div>`,
+    ).join("")}
+    </div>`;
 
   function zone(side) {
     const { pillow } = COLUMNS[side];
@@ -250,10 +259,6 @@
       <div class="measured">
         <span></span>
         <button data-action="climate" id="${side}-climate"><span></span>${icon("next")}</button>
-      </div>
-      <div class="vitals" id="${pillow}-vitals">
-        <button data-action="heart">${icon("heart")}<span></span></button>
-        <button data-action="breathing">${icon("breathing")}<span></span></button>
       </div>
     </section>`;
   }
@@ -325,7 +330,8 @@
     [data-tone="warm"] { --accent:#ffac96; --wash:#c04f47; --spark:#ffb797; --ripple:url(#warm-wave); }
     [data-tone="inactive"] { --accent:#a0a6ba; --wash:#272b38; --spark:#555c6c; }
     .sky { position:absolute; inset:0 0 auto; width:100%; height:clamp(100px,36cqi,176px); pointer-events:none; z-index:-1; }
-    .bed { width:100%; max-width:490px; display:block; margin:0 auto; pointer-events:none; }
+    .bed-scene { position:relative; width:100%; max-width:490px; margin:0 auto; }
+    .bed { width:100%; display:block; pointer-events:none; }
     [data-pillow] {pointer-events:visiblePainted;}
     [data-pillow]:not([data-occupancy=occupied]) .person,
     [data-pillow]:not([data-occupancy=unknown]) .no-reading {display:none;}
@@ -384,12 +390,29 @@
     .measured { font-size:13px; color:var(--muted); }
     .measured button { max-width:100%; padding:0 6px; gap:2px; }
     .measured .icon { width:14px; height:14px; }
-    .vitals { display:flex; justify-content:center; margin:0 auto; gap:clamp(3px,2.8cqi,16px); }
-    .vitals button { min-width:48px; font-size:14px; color:#d9ddeb; }
-    .vitals button:disabled { color:var(--dim); }
-    .vitals .icon { width:17px; height:17px; color:#abaec4; }
-    .vitals button:not(:disabled)[data-action=heart] .icon { color:#f39eb2; }
-    .vitals button:not(:disabled)[data-action=breathing] .icon { color:#96bddb; }
+    /* The mattress seam is at x=207 in the 400-wide SVG. */
+    .vitals { position:absolute; top:50%; transform:translateY(-50%); display:flex; width:clamp(88px,24.5%,116px); }
+    #left-vitals { right:50%; }
+    #right-vitals { left:53.5%; }
+    .vitals:before { content:""; position:absolute; inset:-4px -6px; border-radius:50%; background:#090c20a1; filter:blur(7px); pointer-events:none; }
+    .vitals button {
+      position:relative; flex:1; flex-direction:column; gap:2px; line-height:1;
+      color:white; font-size:clamp(14px,4.25cqi,18px); font-weight:550; letter-spacing:-.02em;
+      text-shadow:0 1px 3px #060917;
+    }
+    .vitals button:disabled { color:#c2c7d7; }
+    .vitals .icon { width:clamp(16px,4.65cqi,21px); height:auto; }
+    .vitals [data-action=heart]:enabled .icon { color:#ff9aad; fill:currentColor; stroke-width:1.2; }
+    .vitals [data-action=breathing]:enabled .icon { color:#9edfff; stroke-width:2.1; }
+    @media (prefers-reduced-motion:no-preference) {
+      .vitals { animation:show-readings .2s ease-out; }
+      @keyframes show-readings { from { opacity:0; } }
+    }
+    @container (max-width:360px) {
+      .panel:has([data-action=details][aria-expanded=true]) .bed-scene {
+        width:min(122%,360px); left:50%; transform:translateX(-50%);
+      }
+    }
     .empty { padding:var(--gap); }
     .notice,.error { display:flex; align-items:center; justify-content:center; font-size:13px; font-weight:500; color:#ffdaae; background:#ffb76c12; border-radius:12px; margin:0 var(--gap) 14px; padding:9px 12px; text-align:center; }
     .error { padding:0 0 0 12px; text-align:left; margin-top:0; color:#ffbba8; justify-content:space-between; }
@@ -403,7 +426,6 @@
       .zones:has(.target[data-digits="3"]) .target {font-size:7.75cqi;}
       .zones:has(.target[data-digits="4"]) .target {font-size:7cqi;}
       header { gap:5px; }
-      .vitals { gap:4px; }
     }
     @container (max-width:335px) {
       header:has([aria-expanded=true]) > .icon { display:none; }
@@ -420,7 +442,6 @@
       .target { grid-row:1; grid-column:1/-1; width:100%; min-height:44px; }
       .zones:has(.target[data-digits]) .target {font-size:28px;}
       .measured { margin-top:2px; }
-      .vitals button { min-width:40px; font-size:12px; gap:3px; }
       section { padding-inline:1px; }
     }
 
@@ -1983,7 +2004,9 @@
       this.$ = (selector) => root.querySelector(selector);
       this.buttons = {};
       for (const button of root.querySelectorAll("button")) {
-        const side = button.closest("section")?.dataset.side;
+        const side =
+          button.closest("section")?.dataset.side ??
+          button.closest(".vitals")?.dataset.zone;
         const action = button.dataset.action;
         this.buttons[side ? side + "_" + action : action] = button;
         button.addEventListener("click", () => this.action(action, side));
@@ -2468,12 +2491,12 @@
       climate.disabled = !ready;
       label(climate, `${name} climate controls`);
       climate.setAttribute("aria-description", reading);
-      zone.querySelector(".vitals").hidden = this.config.show_vitals === false;
+      const vitals = this.$(`#${COLUMNS[side].pillow}-vitals`);
+      vitals.hidden = this.config.show_vitals === false || occupancy !== "on";
       for (const key of ["heart", "breathing"]) {
-        const value =
-          this.config.show_vitals !== false && occupancy === "on"
-            ? number(this.value(sleepKey(side, key)))
-            : null;
+        const value = vitals.hidden
+          ? null
+          : number(this.value(sleepKey(side, key)));
         const control = button(key);
         control.querySelector("span").textContent = value ?? "—";
         control.disabled = value === null;
