@@ -7,10 +7,14 @@
 
   const TAG = "orion-sleep-card";
   const PLATFORM = "orion_sleep_local";
-  // The artwork faces the pillows from the foot. Keep the hub's keys for
-  // entities, saved names and curves, but render in the viewer's order.
-  const SIDE_LABELS = { right: "Left", left: "Right" };
-  const SIDES = Object.keys(SIDE_LABELS);
+  // Columns are keyed by Orion climate zone, viewed from the foot of the bed.
+  // Each pillow uses the Home Assistant sleep entities on its screen side.
+  const COLUMNS = {
+    right: { label: "Left", pillow: "left" },
+    left: { label: "Right", pillow: "right" },
+  };
+  const SIDES = Object.keys(COLUMNS);
+  const sleepKey = (side, metric) => COLUMNS[side].pillow + "_" + metric;
   if (customElements.get(TAG)) return;
 
   // Match Home Assistant's registry metadata, even after users rename entities.
@@ -214,11 +218,12 @@
       <use href="#pad" fill="none" stroke="#c7ccdf" stroke-opacity=".32" stroke-width=".8"/>
       <path d="M199 129h16v6h-16Z" fill="#1f2430"/>
       <path d="M205 131.5l2 1 2-1m-2 1v1" stroke="#afb4c5" stroke-width=".65" fill="none"/>
-      ${SIDES.map(
-        (side, i) => `
-        <g data-pillow="${side}" data-occupancy="unknown" role="img" aria-labelledby="${side}-presence"
+      ${Object.values(COLUMNS)
+        .map(
+          ({ pillow }, i) => `
+        <g data-pillow="${pillow}" data-occupancy="unknown" role="img" aria-labelledby="${pillow}-presence"
           transform="${i ? "translate(414 .5) scale(-1 1)" : ""}">
-          <title id="${side}-presence"></title>
+          <title id="${pillow}-presence"></title>
           <use href="#pillowCase"/>
           <g transform="translate(159 33)">
             <g class="person">
@@ -228,13 +233,15 @@
             <rect class="no-reading" x="-6.25" y="-1.25" width="12.5" height="2.5" rx="1.25" fill="#606981"/>
           </g>
         </g>`,
-      ).join("")}
+        )
+        .join("")}
     </svg>`;
 
   function zone(side) {
+    const { pillow } = COLUMNS[side];
     return `<section data-side="${side}">
       <h3></h3>
-      <div class="occupancy" id="${side}-occupancy"></div>
+      <div class="occupancy" id="${pillow}-occupancy"></div>
       <div class="adjust">
         <button class="round" data-action="minus">${icon("minus")}</button>
         <button class="target" data-action="power"><span></span><sup></sup></button>
@@ -244,7 +251,7 @@
         <span></span>
         <button data-action="climate" id="${side}-climate"><span></span>${icon("next")}</button>
       </div>
-      <div class="vitals" id="${side}-vitals">
+      <div class="vitals" id="${pillow}-vitals">
         <button data-action="heart">${icon("heart")}<span></span></button>
         <button data-action="breathing">${icon("breathing")}<span></span></button>
       </div>
@@ -260,7 +267,7 @@
           <button id="humidity" data-action="humidity">${icon("humidity")}<span></span></button>
           <div class="header-actions">
             <button data-action="details" aria-label="Bed details" title="Bed details" aria-expanded="false"
-              aria-controls="humidity right-occupancy left-occupancy right-vitals left-vitals right-climate left-climate">${icon("details")}${icon("up")}</button>
+              aria-controls="humidity left-occupancy right-occupancy left-vitals right-vitals right-climate left-climate">${icon("details")}${icon("up")}</button>
             <button data-action="settings" aria-label="Bed settings" title="Bed settings"
               aria-haspopup="dialog" aria-controls="bed-settings">${icon("gear")}</button>
           </div>
@@ -1936,9 +1943,8 @@
       const labels = {
         device_id: "Orion bed",
         title: "Title",
-        left_name: SIDE_LABELS.left + " side",
-        right_name: SIDE_LABELS.right + " side",
-        match_sleep_entities: "Match pillows to Home Assistant sides",
+        left_name: COLUMNS.left.label + " side",
+        right_name: COLUMNS.right.label + " side",
         show_vitals: "Show heart and breathing rates",
       };
       return {
@@ -1955,11 +1961,6 @@
               name: side + "_name",
               selector: { text: {} },
             })),
-          },
-          {
-            name: "match_sleep_entities",
-            default: false,
-            selector: { boolean: {} },
           },
           { name: "show_vitals", default: true, selector: { boolean: {} } },
         ],
@@ -2039,10 +2040,8 @@
         if (config[key] != null && typeof config[key] !== "string")
           throw new Error(`${key} must be text`);
       }
-      for (const key of ["show_vitals", "match_sleep_entities"]) {
-        if (config[key] != null && typeof config[key] !== "boolean")
-          throw new Error(`${key} must be true or false`);
-      }
+      if (config.show_vitals != null && typeof config.show_vitals !== "boolean")
+        throw new Error("show_vitals must be true or false");
       this.cancelDrafts();
       this.config = config;
       this.selectDevice();
@@ -2082,15 +2081,6 @@
         this.config.device_id?.trim() ||
         (devices.size === 1 ? devices.keys().next().value : undefined);
       const ids = devices.get(id);
-      // The left column controls Orion Right. Optionally give it HA Left's
-      // sleep readings. This fresh, card-local map also drives history links.
-      if (ids && this.config.match_sleep_entities) {
-        for (const metric of ["occupancy", "heart", "breathing"]) {
-          const left = "left_" + metric;
-          const right = "right_" + metric;
-          [ids[left], ids[right]] = [ids[right], ids[left]];
-        }
-      }
       if (
         this.device !== id ||
         SIDES.some((side) => this.ids[side] !== ids?.[side])
@@ -2294,7 +2284,7 @@
     }
 
     sideName(side) {
-      return this.config[side + "_name"]?.trim() || SIDE_LABELS[side];
+      return this.config[side + "_name"]?.trim() || COLUMNS[side].label;
     }
 
     limits(side) {
@@ -2401,13 +2391,15 @@
       zone.dataset.tone = tone;
       this.$(`[data-pad="${side}"]`).dataset.tone = tone;
       zone.querySelector("h3").textContent = name;
-      const sensor = this.offline ? undefined : this.state(side + "_occupancy");
+      const sensor = this.offline
+        ? undefined
+        : this.state(sleepKey(side, "occupancy"));
       const occupancy = sensor?.state;
       const overlap =
         occupancy === "unknown" && sensor.attributes?.possible_echo === true;
       // Occupancy describes the sensor location, independently of who owns
       // the side or whether its temperature control is running.
-      const pillow = this.$(`[data-pillow="${side}"]`);
+      const pillow = this.$(`[data-pillow="${COLUMNS[side].pillow}"]`);
       const presence =
         occupancy === "on"
           ? "occupied"
@@ -2420,7 +2412,7 @@
         : presence === "unknown"
           ? "occupancy unavailable"
           : presence;
-      const caption = SIDE_LABELS[side] + " side " + description;
+      const caption = COLUMNS[side].label + " side " + description;
       if (pillow.dataset.occupancy !== presence)
         pillow.dataset.occupancy = presence;
       if (title.textContent !== caption) title.textContent = caption;
@@ -2480,7 +2472,7 @@
       for (const key of ["heart", "breathing"]) {
         const value =
           this.config.show_vitals !== false && occupancy === "on"
-            ? number(this.value(side + "_" + key))
+            ? number(this.value(sleepKey(side, key)))
             : null;
         const control = button(key);
         control.querySelector("span").textContent = value ?? "—";
@@ -2559,7 +2551,11 @@
           // Give the native Home Assistant light panel the top layer and focus.
           if (action === "hub_light") this.settingsDialog.close();
           const key =
-            action === "climate" ? side : side ? side + "_" + action : action;
+            action === "climate"
+              ? side
+              : side
+                ? sleepKey(side, action)
+                : action;
           const entityId = this.ids[key];
           if (entityId)
             this.dispatchEvent(

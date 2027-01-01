@@ -104,8 +104,8 @@
           <option value="daytime">After wake-up</option>
           <option value="afternoon">Afternoon target</option>
           <option value="holds">Hold duration</option>
-          <option value="right">Left in bed</option>
-          <option value="left">Right in bed</option>
+          <option value="left">Left in bed</option>
+          <option value="right">Right in bed</option>
           <option value="echo">Signal overlap</option>
           <option value="empty">Empty bed</option>
           <option value="sensor">Right sensor offline</option>
@@ -245,7 +245,7 @@
         for (const side of ["left", "right"]) {
           const left = side === "left";
           const powered = !empty && (!single || left);
-          const missing = scenario.value === "sensor" && left;
+          const missing = scenario.value === "sensor" && !left;
           const echo = scenario.value === "echo" && !left;
           const occupied =
             !empty &&

@@ -55,9 +55,9 @@ test("registers once, offers a native visual form and selects this integration o
       stub: Card.getStubConfig(hass),
       selector: form.schema[0].selector,
       toggle: form.computeLabel({ name: "show_vitals" }),
-      pillowSetting: form.schema
-        .filter((field) => field.name === "match_sleep_entities")
-        .map((field) => [form.computeLabel(field), field.default]),
+      toggles: form.schema
+        .filter((field) => field.selector?.boolean)
+        .map((field) => [field.name, field.default]),
       names: form.schema
         .find((field) => field.type === "grid")
         .schema.map((field) => [field.name, form.computeLabel(field)]),
@@ -72,7 +72,7 @@ test("registers once, offers a native visual form and selects this integration o
     stub: { device_id: "demo" },
     selector: { device: { filter: { integration: "orion_sleep_local" } } },
     toggle: "Show heart and breathing rates",
-    pillowSetting: [["Match pillows to Home Assistant sides", false]],
+    toggles: [["show_vitals", true]],
     names: [
       ["right_name", "Left side"],
       ["left_name", "Right side"],
@@ -86,9 +86,9 @@ test("registers once, offers a native visual form and selects this integration o
   await expect(zone(page)).toHaveAttribute("data-tone", "cool");
   await expect(zone(page, "right")).toHaveAttribute("data-tone", "warm");
   await action(page, "Bed details").click();
-  await expect(action(page, "Alex heart rate, 58 bpm")).toBeVisible();
+  await expect(action(page, "Alex heart rate, 64 bpm")).toBeVisible();
   await expect(
-    action(page, "Sam breathing rate, 16 breaths per minute"),
+    action(page, "Sam breathing rate, 14 breaths per minute"),
   ).toBeVisible();
   await expect(action(page, "Room humidity, 46%")).toBeVisible();
   await page.evaluate(() => {
@@ -298,7 +298,7 @@ const pillow = (page, side) =>
 
 async function expectPillow(page, side, state) {
   const graphic = pillow(page, side);
-  const label = side === "left" ? "Right" : "Left";
+  const label = side === "left" ? "Left" : "Right";
   const description = state === "unknown" ? "occupancy unavailable" : state;
   await expect(graphic).toHaveAccessibleName(label + " side " + description);
   await expect(graphic).toHaveAttribute("data-occupancy", state);
@@ -318,11 +318,11 @@ test("shows independent occupancy directly on the pillows without opening detail
   ).toBeVisible();
   for (const [scenario, left, right] of [
     ["occupied", "occupied", "occupied"],
-    [{ label: "Left in bed" }, "empty", "occupied"],
-    [{ label: "Right in bed" }, "occupied", "empty"],
+    [{ label: "Left in bed" }, "occupied", "empty"],
+    [{ label: "Right in bed" }, "empty", "occupied"],
     ["empty", "empty", "empty"],
     ["single", "occupied", "occupied"],
-    ["sensor", "unknown", "occupied"],
+    ["sensor", "occupied", "unknown"],
     ["offline", "unknown", "unknown"],
   ]) {
     await page.locator("#scenario").selectOption(scenario);
@@ -336,12 +336,12 @@ test("shows independent occupancy directly on the pillows without opening detail
   expect(await published(page)).toEqual([]);
 });
 
-test("can match HA sleep entities to screen sides without moving climate controls or curves", async ({
+test("always matches HA sleep entities to screen sides without moving climate controls or curves", async ({
   page,
 }) => {
   await page.evaluate(() => {
     update("right_occupancy", "off");
-    card.setConfig({ device_id: "demo", match_sleep_entities: true });
+    card.setConfig({ device_id: "demo" });
   });
   const pillows = page.locator("svg.bed [data-pillow]");
   const columns = page.locator(".zones section");
@@ -368,7 +368,18 @@ test("can match HA sleep entities to screen sides without moving climate control
   });
   await expect(pillows.first()).toHaveAccessibleName("Left side empty");
   await expect(pillows.last()).toHaveAccessibleName("Right side occupied");
-  await expect(action(page, "Right heart rate, 64 bpm")).toBeVisible();
+  for (const [button, id] of [
+    ["Right heart rate, 64 bpm", "sensor.demo_right_heart"],
+    [
+      "Right breathing rate, 16 breaths per minute",
+      "sensor.demo_right_breathing",
+    ],
+    ["Right climate controls", "climate.demo_left"],
+  ]) {
+    await action(page, button).click();
+    await expect(page.getByRole("dialog")).toContainText(id);
+    await page.getByText("Done", { exact: true }).click();
+  }
   await expect(action(page, "Left heart rate, unavailable")).toBeDisabled();
   await expect(action(page, "Left power, target 78°F")).toBeVisible();
   await openCurve(page, "Left");
@@ -379,7 +390,7 @@ test("can match HA sleep entities to screen sides without moving climate control
   expect((await published(page))[0].data.entity_id).toBe("climate.demo_right");
 });
 
-test("keeps sleep alignment local to a card through overlap and registry updates", async ({
+test("ignores both legacy pillow settings through overlap and registry updates", async ({
   page,
 }) => {
   await page.locator("#scenario").selectOption("echo");
@@ -387,8 +398,8 @@ test("keeps sleep alignment local to a card through overlap and registry updates
     card.setConfig({ ...card.config, match_sleep_entities: true });
     card.hass = hass = { ...hass, entities: { ...entities } };
   });
-  await expectPillow(page, "right", "occupied");
-  await expect(pillow(page, "left")).toHaveAccessibleName(
+  await expectPillow(page, "left", "occupied");
+  await expect(pillow(page, "right")).toHaveAccessibleName(
     "Right side possible signal overlap",
   );
   await action(page, "Bed details").click();
@@ -399,7 +410,7 @@ test("keeps sleep alignment local to a card through overlap and registry updates
     delete entries[ids.left_occupancy];
     card.hass = hass = { ...hass, entities: entries };
   });
-  await expectPillow(page, "right", "unknown");
+  await expectPillow(page, "left", "unknown");
   await expect(action(page, "Sam heart rate, unavailable")).toBeDisabled();
   await page.evaluate(() => {
     card.hass = hass = { ...hass, entities };
@@ -407,9 +418,9 @@ test("keeps sleep alignment local to a card through overlap and registry updates
   });
   await expectPillow(page, "left", "occupied");
   await expect(pillow(page, "right")).toHaveAccessibleName(
-    "Left side possible signal overlap",
+    "Right side possible signal overlap",
   );
-  await expect(action(page, "Alex heart rate, 58 bpm")).toBeVisible();
+  await expect(action(page, "Sam heart rate, 58 bpm")).toBeVisible();
   expect(await published(page)).toEqual([]);
 });
 
@@ -422,13 +433,13 @@ test("refreshes pillow readings without inferring them from power, vitals or the
       right_name: "Sam",
       show_vitals: false,
     });
-    update("left", "off");
+    update("right", "off");
     update("left_heart", "unavailable");
     update("left_breathing", "unknown");
     update("right_occupancy", "off");
   });
   await expectPillow(page, "left", "occupied");
-  await expect(pad(page, "right")).toHaveAttribute("data-tone", "warm");
+  await expect(pad(page, "left")).toHaveAttribute("data-tone", "cool");
   await expectPillow(page, "right", "empty");
   await page.evaluate(() => update("left_occupancy", "unknown"));
   await expectPillow(page, "left", "unknown");
@@ -455,17 +466,17 @@ test("explains a possible echo without showing a second sleeper or stale vitals"
   page,
 }) => {
   await page.locator("#scenario").selectOption("echo");
-  const suspect = zone(page, "right");
+  const suspect = zone(page, "left");
   await expectPillow(page, "left", "occupied");
   await expect(pillow(page, "right")).toHaveAccessibleName(
-    "Left side possible signal overlap",
+    "Right side possible signal overlap",
   );
   await expect(pillow(page, "right").locator(".person")).toBeHidden();
   await expect(pillow(page, "right").locator(".no-reading")).toBeVisible();
   await expect(suspect.locator(".occupancy")).toBeHidden();
   await action(page, "Bed details").click();
   await expect(suspect.locator(".occupancy")).toHaveText("Signal overlap");
-  await expect(zone(page).locator(".occupancy")).toHaveText("In bed");
+  await expect(zone(page, "right").locator(".occupancy")).toHaveText("In bed");
   await page.evaluate(() => update("right_heart", "64"));
   await expect(suspect.locator("[data-action=heart]")).toBeDisabled();
   await expect(suspect.locator("[data-action=heart]")).toHaveText("—");
@@ -1120,7 +1131,7 @@ test("controls power independently, opens native details and toggles quiet mode"
   );
   await action(page, "Bed details").click();
   for (const [name, id] of [
-    ["Alex heart rate, 58 bpm", "sensor.demo_left_heart"],
+    ["Alex heart rate, 64 bpm", "sensor.demo_right_heart"],
     ["Sam climate controls", "climate.demo_right"],
     ["Room humidity, 46%", "sensor.demo_humidity"],
   ]) {
@@ -1258,11 +1269,11 @@ test("suppresses stale readings, reports faults and permits stopping", async ({
     update("check_water", "on");
     update("system", "PENDING_ON");
   });
-  await expect(zone(page).locator(".occupancy")).toBeHidden();
-  await expect(zone(page).locator("[data-action=heart]")).toBeDisabled();
+  await expect(zone(page, "right").locator(".occupancy")).toBeHidden();
   await expect(
     zone(page, "right").locator("[data-action=heart]"),
-  ).toBeEnabled();
+  ).toBeDisabled();
+  await expect(zone(page, "left").locator("[data-action=heart]")).toBeEnabled();
   await expect(page.getByRole("status")).toHaveText("Check water · Starting");
   await page.locator("#scenario").selectOption("fault");
   await expect(page.getByRole("status")).toHaveText("Safety fault");
@@ -1564,20 +1575,20 @@ const loadLegacyGradual = (page) =>
     demoCurves.command("left", "save_curve", { ...curve, mode: "gradual" });
   });
 
-test("aligns the bed, controls and curves from the foot without remapping entities", async ({
+test("aligns HA pillows with the correct controls and curves from the foot", async ({
   page,
 }) => {
   await expect(page.locator(".zones h3")).toHaveText(["Sam", "Alex"]);
   await page.evaluate(() => card.setConfig({ device_id: "demo" }));
   await expect(page.locator(".zones h3")).toHaveText(["Left", "Right"]);
   await page.locator("#scenario").selectOption({ label: "Left in bed" });
-  await expectPillow(page, "right", "occupied");
-  await expectPillow(page, "left", "empty");
+  await expectPillow(page, "left", "occupied");
+  await expectPillow(page, "right", "empty");
   await action(page, "Bed details").click();
   await expect(zone(page, "right").locator(".occupancy")).toHaveText("In bed");
-  await action(page, "Left heart rate, 64 bpm").click();
+  await action(page, "Left heart rate, 58 bpm").click();
   await expect(page.getByRole("dialog")).toContainText(
-    "sensor.demo_right_heart",
+    "sensor.demo_left_heart",
   );
   await page.getByText("Done", { exact: true }).click();
   await openCurve(page, "Left");
@@ -1594,7 +1605,7 @@ test("aligns the bed, controls and curves from the foot without remapping entiti
     expect(
       positions.map(([side]) => side),
       attribute,
-    ).toEqual(["right", "left"]);
+    ).toEqual(attribute === "pillow" ? ["left", "right"] : ["right", "left"]);
     expect(positions[0][1], attribute).toBeLessThan(positions[1][1]);
   }
   await action(page, "Raise Early night temperature").click();

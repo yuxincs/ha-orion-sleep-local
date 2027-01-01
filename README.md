@@ -45,7 +45,7 @@ Without Home Assistant’s MQTT integration, the separate broker form opens dire
 
 Refresh your browser or reopen the Home Assistant app. Edit the dashboard, choose **Add card → By card** and search for **Orion Sleep**. Pick the bed, name each side and save.
 
-The card shows the bed **from the foot, facing the pillows**. Home Assistant’s left and right entities use the sleeper’s perspective. If the wrong pillow lights up, [check the side mapping](docs/controls.md#left-and-right) before changing any settings.
+The card shows the bed **from the foot, facing the pillows**. Home Assistant’s **Left occupancy** lights the left pillow and **Right occupancy** lights the right. Temperature controls and schedules use Orion’s zone names. If a pillow looks reversed, [check the bed’s sensor mapping](docs/controls.md#left-and-right).
 
 ## 4. Use the controls
 

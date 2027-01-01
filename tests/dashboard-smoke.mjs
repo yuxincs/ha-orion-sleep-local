@@ -80,7 +80,7 @@ try {
     throw error;
   }
 
-  // The card faces the pillows. The fixture's Orion Left is on screen right.
+  // HA Left occupancy appears on the left. Orion Left heat stays on the right.
   await expect(card.locator(".zones h3")).toHaveText(["Left", "Right"]);
   const target = card.locator("[data-side=left] .target");
   const leftPad = card.locator("[data-pad=left]");
@@ -94,6 +94,9 @@ try {
     timeout: 9000,
   });
   await expect(rightPillow).toHaveAttribute("data-occupancy", "unknown");
+  expect((await leftPillow.boundingBox()).x).toBeLessThan(
+    (await rightPillow.boundingBox()).x,
+  );
   const raise = control("Raise Right temperature");
   await expect(target).toHaveText("22°C");
   await raise.click();
@@ -330,11 +333,14 @@ try {
     await page.goto(url.href);
   };
   await setBedOptions(true);
-  await expect(rightPillow).toHaveAccessibleName("Left side occupied");
-  await expect(leftPillow).toHaveAccessibleName("Right side empty");
+  await expect(rightPillow).toHaveAccessibleName("Right side occupied");
+  await expect(leftPillow).toHaveAccessibleName("Left side empty");
   await expect(target).toHaveText("22°C");
   await control("Bed details").click();
-  await expect(control("Left heart rate, 68 bpm")).toBeVisible();
+  await expect(control("Right heart rate, 68 bpm")).toBeVisible();
+  await expect(
+    control("Right breathing rate, 15 breaths per minute"),
+  ).toBeVisible();
   await settingsButton.click();
   await expect(followBed).toBeChecked();
   await expect(followBed).toHaveAccessibleDescription(/45 seconds/);
@@ -352,23 +358,22 @@ try {
   await page.getByText("Edit dashboard", { exact: true }).first().click();
   await button("Edit").click();
   await expect(vitals).toBeVisible();
-  // The integration now reports HA Right occupied. A card can keep that
-  // reading on screen right without touching the bed's options or commands.
-  const matchPillows = page
-    .getByRole("paragraph")
-    .filter({ hasText: "Match pillows to Home Assistant sides" });
-  const preview = page.locator("orion-sleep-card").nth(1);
+  // Editing the card title must leave the integration's side assignment intact.
   await expect(
-    preview.getByRole("img", { name: "Left side occupied" }),
+    page.getByText("Match pillows to Home Assistant sides", { exact: true }),
+  ).toHaveCount(0);
+  const preview = page.locator("orion-sleep-card").nth(1);
+  await page.getByRole("textbox", { name: /^Title\b/ }).fill("Bed");
+  await expect(
+    preview.getByRole("heading", { name: "Bed", exact: true }),
   ).toBeVisible();
-  await matchPillows.click();
   await expect(
     preview.getByRole("img", { name: "Right side occupied" }),
   ).toBeVisible();
   await button("Save").click();
   await expect(vitals).toBeHidden();
-  await expect(leftPillow).toHaveAccessibleName("Right side occupied");
-  await expect(rightPillow).toHaveAccessibleName("Left side empty");
+  await expect(rightPillow).toHaveAccessibleName("Right side occupied");
+  await expect(leftPillow).toHaveAccessibleName("Left side empty");
   await expect(target).toHaveText("22°C");
 
   await button("Add card").click();
@@ -380,17 +385,23 @@ try {
   await expect(vitals).toBeVisible();
   // Reload the saved dashboard without adding the second preview card.
   await page.goto(url.href);
-  await expect(leftPillow).toHaveAccessibleName("Right side occupied");
+  await expect(
+    card.getByRole("heading", { name: "Bed", exact: true }),
+  ).toBeVisible();
+  await expect(rightPillow).toHaveAccessibleName("Right side occupied");
   await control("Bed details").click();
   await expect(control("Right heart rate, 68 bpm")).toBeVisible();
   await expect(target).toHaveText("22°C");
 
   // With HA Left occupied, the left pillow and details must follow it.
   await setBedOptions(false);
-  await expect(rightPillow).toHaveAccessibleName("Left side occupied");
-  await expect(leftPillow).toHaveAccessibleName("Right side empty");
+  await expect(leftPillow).toHaveAccessibleName("Left side occupied");
+  await expect(rightPillow).toHaveAccessibleName("Right side empty");
   await control("Bed details").click();
   await expect(control("Left heart rate, 68 bpm")).toBeVisible();
+  await expect(
+    control("Left breathing rate, 15 breaths per minute"),
+  ).toBeVisible();
   await expect(control("Right power, target 22°C")).toBeVisible();
   await settingsButton.click();
   await expect(followBed).not.toBeChecked();

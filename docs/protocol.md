@@ -71,16 +71,14 @@ The integration requires a clock change after startup and three seconds of susta
 
 #### Side mapping
 
-Orion uses the sleeper’s left and right when lying on their back. The [community side guide](https://github.com/tdickman/orion-sleep-local-mqtt-home-assistant#entities-per-bed) describes the same convention. Home Assistant keeps those keys. The [dashboard](../README.md#3-add-the-dashboard-card) draws the bed from the foot facing the pillows.
+The [dashboard](controls.md#left-and-right) draws the bed from the foot facing the pillows. Each pillow uses the Home Assistant sleep entities with the same side name, including for history links. The [community mapping](https://github.com/tdickman/orion-sleep-local-mqtt-home-assistant#left-and-right-presence) assigns `sensor1` to Left and `sensor2` to Right by default. Climate zones follow [Orion’s sleeper perspective](https://github.com/tdickman/orion-sleep-local-mqtt-home-assistant#entities-per-bed).
 
-| Default card position | Hub zone and HA side | Temperature | Default sleep sensor | With **Swap sleep sensors** | Saved name |
+| Pillow and HA sleep side | Default sensor | With **Swap sleep sensors** | Hub climate zone | Temperature | Saved name |
 | --- | --- | --- | --- | --- | --- |
-| Left | `right` | `temps.ib_right` | `sensor2` | `sensor1` | `right_name` |
-| Right | `left` | `temps.ib_left` | `sensor1` | `sensor2` | `left_name` |
+| Left | `sensor1` | `sensor2` | `right` | `temps.ib_right` | `right_name` |
+| Right | `sensor2` | `sensor1` | `left` | `temps.ib_left` | `left_name` |
 
 **Swap sleep sensors** in the integration changes which sensor feeds each Home Assistant entity. The integration applies the swap after freshness and overlap checks. Occupancy, heart rate, breathing rate, availability and the overlap flag move together. Entity IDs stay the same and recorded history stays with its original entity.
-
-If the entities already read correctly, leave that setting alone. **Match pillows to Home Assistant sides** (`match_sleep_entities: true`) in the card editor places HA Left sleep readings on screen left and HA Right on screen right. This affects only that card's pillows, sleep readings and history links. Climate, schedule and name assignments always follow the table above.
 
 #### One sleeper, two signals
 

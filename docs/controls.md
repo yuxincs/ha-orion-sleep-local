@@ -23,19 +23,18 @@ The editor lets you choose a bed, set a title, name each side, and hide heart an
 
 ## Left and right
 
-**Stand at the foot of the bed facing the pillows.** The card and its schedule editor match what you see. Orion [names the sides from the sleeper’s perspective](https://github.com/tdickman/orion-sleep-local-mqtt-home-assistant#entities-per-bed). By default, each pillow follows its temperature zone. Home Assistant entities, YAML keys and automation targets keep Orion’s convention.
+**Stand at the foot of the bed facing the pillows.** Every card shows Home Assistant’s **Left occupancy** on the left pillow and **Right occupancy** on the right. Heart rate, breathing rate, signal overlap and history follow the same pillow.
 
-| Card side | Home Assistant entity | Card YAML |
-| --- | --- | --- |
-| Left (Sam) | Right | `right_name` |
-| Right (Alex) | Left | `left_name` |
+Orion [names temperature zones from the sleeper’s perspective](https://github.com/tdickman/orion-sleep-local-mqtt-home-assistant#entities-per-bed). Power, temperature, schedules and saved names stay with those zones.
 
-**Wrong pillow occupied?** Check with one side occupied and the other empty. Wait for any **Signal overlap** to clear.
+| Card side | Home Assistant sleep readings | Orion climate and schedule | Card YAML |
+| --- | --- | --- | --- |
+| Left (Sam) | Left | Right | `right_name` |
+| Right (Alex) | Right | Left | `left_name` |
 
-- **Home Assistant is correct, but the card is reversed.** Edit the card and enable **Match pillows to Home Assistant sides** (`match_sleep_entities: true`). The left pillow now shows HA Left and the right pillow shows HA Right. Occupancy, heart rate, breathing rate and their history links move together on this card. Home Assistant entities and automations stay unchanged.
-- **The Home Assistant entities themselves are reversed.** Open **Settings → Devices & services → Orion Sleep Local → Configure** for that bed and change **Swap sleep sensors**. This changes the readings available to all dashboards and automations for that bed.
+**Wrong pillow occupied?** Check with one side occupied and the other empty. Wait for any **Signal overlap** to clear. If Home Assistant shows the correct side, refresh the dashboard. Older cards can keep their saved YAML. The card ignores the old pillow setting.
 
-Both settings leave temperatures, power, names and schedules in place.
+If Home Assistant itself shows the wrong side, change **Swap sleep sensors** under **Settings → Devices & services → Orion Sleep Local → Configure**. This changes sleep readings for every dashboard and automation using that bed. Power, temperatures, names and schedules stay in place.
 
 ### Card YAML
 
