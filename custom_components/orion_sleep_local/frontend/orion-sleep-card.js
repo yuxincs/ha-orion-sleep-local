@@ -15,6 +15,8 @@
   };
   const SIDES = Object.keys(COLUMNS);
   const sleepKey = (side, metric) => COLUMNS[side].pillow + "_" + metric;
+  // The picker saves this ID once, so two cards for the same bed can differ.
+  const newCardId = () => crypto.getRandomValues(new Uint32Array(2)).join("-");
   if (customElements.get(TAG)) return;
 
   // Match Home Assistant's registry metadata, even after users rename entities.
@@ -1955,9 +1957,9 @@
   class OrionSleepCard extends HTMLElement {
     static getStubConfig(hass) {
       const devices = beds(hass?.entities);
-      return devices.size === 1
-        ? { device_id: devices.keys().next().value }
-        : {};
+      const config = { card_id: newCardId() };
+      if (devices.size === 1) config.device_id = devices.keys().next().value;
+      return config;
     }
 
     static getConfigForm() {
@@ -2033,7 +2035,7 @@
           this.buttons.details.ariaExpanded === "true"
         ) {
           event.stopPropagation();
-          this.buttons.details.ariaExpanded = "false";
+          this.setDetails(false);
           this.buttons.details.focus();
         }
       });
@@ -2048,6 +2050,7 @@
         this.$(".bed").toggleAttribute("data-paused", !entry.isIntersecting);
       });
       this.visibility.observe(this);
+      this.restoreDetails();
       this.render();
     }
     disconnectedCallback() {
@@ -2059,7 +2062,13 @@
     }
 
     setConfig(config) {
-      for (const key of ["device_id", "title", "left_name", "right_name"]) {
+      for (const key of [
+        "device_id",
+        "card_id",
+        "title",
+        "left_name",
+        "right_name",
+      ]) {
         if (config[key] != null && typeof config[key] !== "string")
           throw new Error(`${key} must be text`);
       }
@@ -2084,6 +2093,11 @@
       }
       if (!this.config) return;
       if (!old || next.entities !== old.entities) this.selectDevice();
+      else if (
+        old.user?.id !== next.user?.id ||
+        (next.connected && !old.connected)
+      )
+        this.restoreDetails();
       else if (
         old.connected === next.connected &&
         old.config === next.config &&
@@ -2112,12 +2126,12 @@
         this.settingsDialog.close();
         this.curvePanel.close();
         this.pending = new Map();
-        this.buttons.details.ariaExpanded = "false";
         this.error = "";
       }
       this.device = id;
       this.ids = ids ?? {};
       this.$(".panel").hidden = !ids;
+      this.restoreDetails();
       if (!ids) this.stopClock();
       this.$(".empty").hidden = !!ids;
       if (!ids)
@@ -2126,6 +2140,83 @@
           : devices.size
             ? "Choose an Orion bed in the card settings."
             : "Add an Orion Sleep Local device to display the bed.";
+    }
+
+    async restoreDetails() {
+      const hass = this._hass;
+      if (!this.isConnected || !hass || !this.config || this.preview) return;
+      // Older dashboards and hand-written YAML have no card ID.
+      const id = this.config.card_id?.trim();
+      const scope = id ? "card." + id : "view." + location.pathname;
+      const key = `${PLATFORM}.bed_details.${this.device}.${scope}`;
+      const user = hass.user?.id;
+      if (this.detailsPref?.key !== key || this.detailsPref.user !== user) {
+        this.detailsPref = { key, user };
+        this.buttons.details.ariaExpanded = "false";
+      }
+      const pref = this.detailsPref;
+      if (
+        !this.device ||
+        this.$(".panel").hidden ||
+        !hass.callWS ||
+        hass.connected === false
+      )
+        return;
+      if (pref.value !== undefined) {
+        this.saveDetails();
+        return;
+      }
+      if (pref.loading) return;
+      pref.loading = true;
+      try {
+        const { value } = await hass.callWS({
+          type: "frontend/get_user_data",
+          key,
+        });
+        // A tap, account change or different bed takes priority over a late read.
+        if (
+          this.detailsPref === pref &&
+          pref.value === undefined &&
+          !this.preview
+        ) {
+          pref.saved = pref.value = value === true;
+          this.buttons.details.ariaExpanded = String(pref.value);
+        }
+      } catch {
+        // Keep the card usable and try again on reconnect.
+      } finally {
+        pref.loading = false;
+      }
+    }
+
+    setDetails(expanded) {
+      this.buttons.details.ariaExpanded = String(expanded);
+      if (this.preview || !this.detailsPref) return;
+      this.detailsPref.value = expanded;
+      this.saveDetails();
+    }
+
+    async saveDetails() {
+      const pref = this.detailsPref;
+      const hass = this._hass;
+      if (pref.saving || !hass?.callWS || hass.connected === false) return;
+      pref.saving = true;
+      try {
+        // Serialize rapid taps, keeping just the latest requested state.
+        while (pref.saved !== pref.value) {
+          const value = pref.value;
+          await hass.callWS({
+            type: "frontend/set_user_data",
+            key: pref.key,
+            value,
+          });
+          pref.saved = value;
+        }
+      } catch {
+        // Leave the latest choice pending for the next connection.
+      } finally {
+        pref.saving = false;
+      }
     }
 
     state(key) {
@@ -2512,9 +2603,7 @@
     action(action, side) {
       if (!this.isConnected || !this.device || this.$(".panel").hidden) return;
       if (action === "details") {
-        const details = this.buttons.details;
-        details.ariaExpanded =
-          details.ariaExpanded === "true" ? "false" : "true";
+        this.setDetails(this.buttons.details.ariaExpanded !== "true");
         return;
       }
       if (this.preview) return;
@@ -2705,7 +2794,13 @@
         !entityId.startsWith("climate.")
       )
         return null;
-      return { config: { type: "custom:" + TAG, device_id: entry.device_id } };
+      return {
+        config: {
+          type: "custom:" + TAG,
+          device_id: entry.device_id,
+          card_id: newCardId(),
+        },
+      };
     },
   });
 })();

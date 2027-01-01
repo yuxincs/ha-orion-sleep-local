@@ -241,6 +241,13 @@
           devices: { demo: { area_id: "room" } },
           areas: { room: { name: "Bedroom" } },
           callService: simulate,
+          // The standalone demo has no Home Assistant user store.
+          async callWS({ type, key, value }) {
+            if (type === "frontend/get_user_data")
+              return { value: localStorage.getItem(key) === "true" };
+            if (type === "frontend/set_user_data")
+              localStorage.setItem(key, String(value));
+          },
         };
         for (const side of ["left", "right"]) {
           const left = side === "left";

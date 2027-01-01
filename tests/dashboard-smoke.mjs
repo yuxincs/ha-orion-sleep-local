@@ -285,7 +285,10 @@ try {
   await expect(followBed).toBeChecked();
   await control("Close bed settings").click();
   await expect(settings).toBeHidden();
-  await control("Bed details").click();
+  const details = control("Bed details");
+  await expect(details).toHaveAttribute("aria-expanded", "false");
+  await details.click();
+  await expect(details).toHaveAttribute("aria-expanded", "true");
   await expect(card.getByRole("switch", { name: "Quiet mode" })).toBeHidden();
   await expect(
     card.getByRole("switch", { name: "Follow occupancy" }),
@@ -336,7 +339,8 @@ try {
   await expect(rightPillow).toHaveAccessibleName("Right side occupied");
   await expect(leftPillow).toHaveAccessibleName("Left side empty");
   await expect(target).toHaveText("22°C");
-  await control("Bed details").click();
+  // Returning from integration settings must restore the open card.
+  await expect(details).toHaveAttribute("aria-expanded", "true");
   await expect(card.locator(".bed-scene #left-vitals")).toBeHidden();
   await expect(card.locator(".bed-scene #right-vitals button")).toHaveText([
     "68",
@@ -375,6 +379,13 @@ try {
   await expect(
     preview.getByRole("img", { name: "Right side occupied" }),
   ).toBeVisible();
+  // The preview starts with its own state. Leave it opposite the saved state.
+  const previewDetails = preview.getByRole("button", { name: "Bed details" });
+  await expect(previewDetails).toHaveAttribute("aria-expanded", "false");
+  await previewDetails.click();
+  await expect(previewDetails).toHaveAttribute("aria-expanded", "true");
+  await previewDetails.click();
+  await expect(previewDetails).toHaveAttribute("aria-expanded", "false");
   await button("Save").click();
   await expect(vitals).toBeHidden();
   await expect(rightPillow).toHaveAccessibleName("Right side occupied");
@@ -388,13 +399,25 @@ try {
     .locator('.overlay:has(+ .card-header:text-is("Orion Sleep"))')
     .click();
   await expect(vitals).toBeVisible();
-  // Reload the saved dashboard without adding the second preview card.
+  // The new card gets an independent preference even on the same dashboard.
+  await page.getByRole("textbox", { name: /^Title\b/ }).fill("Second bed card");
+  await expect(
+    preview.getByRole("heading", { name: "Second bed card", exact: true }),
+  ).toBeVisible();
+  await button("Save").click();
+  await expect(vitals).toBeHidden();
   await page.goto(url.href);
+  const second = page.locator("orion-sleep-card").nth(1);
+  const secondDetails = second.getByRole("button", { name: "Bed details" });
+  await expect(
+    second.getByRole("heading", { name: "Second bed card", exact: true }),
+  ).toBeVisible();
+  await expect(secondDetails).toHaveAttribute("aria-expanded", "false");
   await expect(
     card.getByRole("heading", { name: "Bed", exact: true }),
   ).toBeVisible();
   await expect(rightPillow).toHaveAccessibleName("Right side occupied");
-  await control("Bed details").click();
+  await expect(details).toHaveAttribute("aria-expanded", "true");
   await expect(control("Right heart rate, 68 bpm")).toBeVisible();
   await expect(target).toHaveText("22°C");
 
@@ -402,7 +425,7 @@ try {
   await setBedOptions(false);
   await expect(leftPillow).toHaveAccessibleName("Left side occupied");
   await expect(rightPillow).toHaveAccessibleName("Right side empty");
-  await control("Bed details").click();
+  await expect(details).toHaveAttribute("aria-expanded", "true");
   await expect(card.locator(".bed-scene #left-vitals button")).toHaveText([
     "68",
     "15",
@@ -413,6 +436,11 @@ try {
     control("Left breathing rate, 15 breaths per minute"),
   ).toBeVisible();
   await expect(control("Right power, target 22°C")).toBeVisible();
+  await details.press("Escape");
+  await expect(details).toHaveAttribute("aria-expanded", "false");
+  await expect(card.locator(".bed-scene .vitals:visible")).toHaveCount(0);
+  await secondDetails.click();
+  await expect(secondDetails).toHaveAttribute("aria-expanded", "true");
   await settingsButton.click();
   await expect(followBed).not.toBeChecked();
   await expect(followBed).toHaveAccessibleDescription(/30 seconds/);
@@ -434,11 +462,15 @@ try {
   await toggle.click();
   await expect(native).toBeChecked();
   await page.goto(url.href);
+  await expect(secondDetails).toHaveAttribute("aria-expanded", "true");
+  await expect(details).toHaveAttribute("aria-expanded", "false");
   await settingsButton.click();
   await expect(followBed).toBeChecked();
   await followBed.click();
   await expect(followBed).not.toBeChecked();
   await control("Close bed settings").click();
+  await expect(details).toHaveAttribute("aria-expanded", "false");
+  await expect(card.locator(".bed-scene .vitals:visible")).toHaveCount(0);
   await page.goto(device.href);
   await expect(native).toBeVisible();
   await expect(native).not.toBeChecked();

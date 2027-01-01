@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from homeassistant.components import onboarding
+from homeassistant.components.frontend.storage import UserStore
 from homeassistant.components.lovelace.const import LOVELACE_DATA
 from homeassistant.core import callback
 from homeassistant.helpers import entity_registry as er
@@ -91,6 +92,19 @@ async def test_dashboard(hass, hass_client_no_auth, hass_owner_user, local_auth,
     finally:
         stop_reporting()
     assert runner.returncode == 0
+
+    # Load independently of the frontend's live store, as on an HA restart.
+    restored = UserStore(hass, hass_owner_user.id)
+    await restored.async_load()
+    prefix = "orion_sleep_local.bed_details."
+    preferences = {k: v for k, v in restored.data.items() if k.startswith(prefix)}
+    saved = await lovelace.async_load(False)
+    second_id = saved["views"][0]["cards"][1]["card_id"]
+    assert preferences == {
+        f"{prefix}{switch.device_id}.view.{url.path}": False,
+        f"{prefix}{switch.device_id}.card.{second_id}": True,
+    }
+
     for side in ("left", "right"):
         profile = hub.entry.options["temperature_curves"][side]["curve"]
         assert profile["mode"] == "steps"

@@ -20,7 +20,7 @@ The editor lets you choose a bed, set a title, name each side, and hide heart an
 - **Bedding** — Blue light moves toward the foot for cooling and coral light moves toward the pillows for heating. The card [estimates demand](protocol.md#bedding-animation) from confirmed readings. Actual heater and cooler activity is unverified. Enable reduced motion on your device to keep the colors still.
 - **Controls** — Tap the large temperature to turn that side on or off. An off side shows its next temperature in gray. Tap **−** or **+** to change it by 1 °C or 1 °F. The change takes effect immediately on a running side and stays in Home Assistant on an off side. For example, a target of 21.5 °C displays as 22 °C. Tap **+** to set 23 °C. Consecutive taps send one request after a brief pause. To open Home Assistant’s climate panel, tap **•••** and then the **Now** reading.
 - **Schedule** — Tap the schedule under either temperature to edit that side. Edit a time, drag a temperature dot or tap **Add point** to insert a named change. **Copy from …** loads the other side’s points for review. Tap **Save**, then turn on the **Schedule** switch to run it. [See the timing and override guide](temperature-curve.md).
-- **Bed details (•••)** — Each occupied side shows heart rate in beats per minute and breathing rate in breaths per minute on the bedding. A dash marks a missing reading. Empty or uncertain sides show no rates. Room humidity appears in the header. Tap a reading for its history. Tap the up arrow or press Escape to collapse the details.
+- **Bed details (•••)** — Each occupied side shows heart rate in beats per minute and breathing rate in breaths per minute on the bedding. A dash marks a missing reading. Empty or uncertain sides show no rates. Room humidity appears in the header. Tap a reading for its history. Tap the up arrow or press Escape to collapse the details. Home Assistant saves your open or closed preference per account and restores it when you reopen the dashboard, including after a restart. The editor preview leaves this preference alone.
 - **Bed settings (gear)** — Toggle [**Follow occupancy**](#follow-occupancy) and **Quiet mode**. Open **Hub light** to adjust color and brightness. Tap outside the popup or press Escape to close it.
 
 ## Left and right
@@ -50,6 +50,8 @@ left_name: Alex
 show_vitals: true
 # device_id: YOUR_HOME_ASSISTANT_DEVICE_ID
 ```
+
+The card picker adds a `card_id` automatically. Keep it when editing a card. Cards without one share the **Bed details** preference for the same bed on the same dashboard view. If you copy a card and want an independent preference, give the copy a unique ID such as `card_id: bedroom_wall`.
 
 ## Follow occupancy
 

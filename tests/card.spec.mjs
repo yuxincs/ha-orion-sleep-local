@@ -70,7 +70,7 @@ test("registers once, offers a native visual form and selects this integration o
   expect(result).toMatchObject({
     count: 1,
     label: "Orion Sleep",
-    stub: { device_id: "demo" },
+    stub: { device_id: "demo", card_id: expect.any(String) },
     selector: { device: { filter: { integration: "orion_sleep_local" } } },
     toggle: "Show heart and breathing rates",
     toggles: [["show_vitals", true]],
@@ -79,11 +79,16 @@ test("registers once, offers a native visual form and selects this integration o
       ["left_name", "Right side"],
     ],
     suggested: {
-      config: { type: "custom:orion-sleep-card", device_id: "demo" },
+      config: {
+        type: "custom:orion-sleep-card",
+        device_id: "demo",
+        card_id: expect.any(String),
+      },
     },
     ignored: null,
     size: { columns: 12, rows: "auto" },
   });
+  expect(result.stub.card_id).not.toBe(result.suggested.config.card_id);
   await expect(zone(page)).toHaveAttribute("data-tone", "cool");
   await expect(zone(page, "right")).toHaveAttribute("data-tone", "warm");
   await action(page, "Bed details").click();
@@ -180,6 +185,127 @@ test("keeps live readings separate from the bed settings popup", async ({
   await expect(bedSettings(page)).toBeHidden();
   await expect(gear).toBeFocused();
   await expect(extras).toHaveCount(0);
+  expect(await published(page)).toEqual([]);
+});
+
+test("restores Bed details after reloading the standalone demo", async ({
+  page,
+}) => {
+  const details = action(page, "Bed details");
+  await details.click();
+  await page.reload();
+  await expect(details).toHaveAttribute("aria-expanded", "true");
+  await expect(bedVitals(page, "left")).toBeVisible();
+  await details.click();
+  await page.reload();
+  await expect(details).toHaveAttribute("aria-expanded", "false");
+  await expect(bedVitals(page, "left")).toBeHidden();
+  expect(await published(page)).toEqual([]);
+});
+
+test("keeps Bed details separate for each account and card without saving previews or telemetry", async ({
+  page,
+}) => {
+  const details = action(page, "Bed details");
+  await page.evaluate(() => {
+    const store = new Map();
+    window.preferences = [];
+    window.signIn = (id) => {
+      card.hass = hass = {
+        ...hass,
+        user: { id },
+        async callWS(msg) {
+          preferences.push(msg);
+          const key = id + "/" + msg.key;
+          if (msg.type === "frontend/get_user_data")
+            return { value: store.get(key) ?? null };
+          store.set(key, msg.value);
+        },
+      };
+    };
+    card.setConfig({ card_id: "one" });
+    signIn("sam");
+  });
+  await details.click();
+  await page.evaluate(() => {
+    update("left_heart", "93");
+    card.hass = hass = { ...hass, entities: { ...hass.entities } };
+    card.setConfig({ card_id: "one", title: "Guest room" });
+    card.preview = true;
+  });
+  await expect(details).toHaveAttribute("aria-expanded", "true");
+  await details.click();
+  await expect(details).toHaveAttribute("aria-expanded", "false");
+  const key = "orion_sleep_local.bed_details.demo.card.one";
+  expect(await page.evaluate(() => preferences)).toEqual([
+    { type: "frontend/get_user_data", key },
+    { type: "frontend/set_user_data", key, value: true },
+  ]);
+  await page.evaluate(() => {
+    card.preview = false;
+    card.setConfig({ card_id: "two" });
+  });
+  await expect(details).toHaveAttribute("aria-expanded", "false");
+  await page.evaluate(() => card.setConfig({ card_id: "one" }));
+  await expect(details).toHaveAttribute("aria-expanded", "true");
+  await page.evaluate(() => signIn("alex"));
+  await expect(details).toHaveAttribute("aria-expanded", "false");
+  await page.evaluate(() => signIn("sam"));
+  await expect(details).toHaveAttribute("aria-expanded", "true");
+  expect(await published(page)).toEqual([]);
+});
+
+test("a delayed restore never overrides a tap and rapid changes save in order", async ({
+  page,
+}) => {
+  await page.evaluate(() => {
+    window.writes = [];
+    card.hass = hass = {
+      ...hass,
+      user: { id: "sam" },
+      callWS({ type, value }) {
+        if (type === "frontend/get_user_data")
+          return new Promise((resolve) => (window.finishLoad = resolve));
+        writes.push(value);
+        if (writes.length === 1)
+          return new Promise((resolve) => (window.finishSave = resolve));
+      },
+    };
+  });
+  const details = action(page, "Bed details");
+  await details.click();
+  await page.evaluate(() => finishLoad({ value: false }));
+  await expect(details).toHaveAttribute("aria-expanded", "true");
+  await details.press("Escape");
+  await expect(details).toHaveAttribute("aria-expanded", "false");
+  expect(await page.evaluate(() => writes)).toEqual([true]);
+  await page.evaluate(() => finishSave());
+  expect(await page.evaluate(() => writes)).toEqual([true, false]);
+  expect(await published(page)).toEqual([]);
+});
+
+test("keeps details usable while disconnected and saves the latest choice on reconnect", async ({
+  page,
+}) => {
+  const details = action(page, "Bed details");
+  await page.evaluate(() => {
+    window.writes = [];
+    card.hass = hass = {
+      ...hass,
+      connected: false,
+      async callWS({ value }) {
+        writes.push(value);
+      },
+    };
+  });
+  await details.click();
+  await expect(details).toHaveAttribute("aria-expanded", "true");
+  expect(await page.evaluate(() => writes)).toEqual([]);
+  await page.evaluate(() => {
+    card.hass = hass = { ...hass, connected: true };
+  });
+  expect(await page.evaluate(() => writes)).toEqual([true]);
+  await expect(details).toHaveAttribute("aria-expanded", "true");
   expect(await published(page)).toEqual([]);
 });
 
@@ -809,7 +935,7 @@ test("prevents guessing between beds and follows renamed entities", async ({
   ).toBeVisible();
   await expect(
     page.evaluate(() => card.constructor.getStubConfig(hass)),
-  ).resolves.toEqual({});
+  ).resolves.toEqual({ card_id: expect.any(String) });
   await page.evaluate(() => card.setConfig({ device_id: "missing" }));
   await expect(
     page.getByText(/selected Orion bed is unavailable/),
