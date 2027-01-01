@@ -1,0 +1,34 @@
+# Synthetic Orion reports
+
+These fixtures use invented identifiers, readings and timelines. The report cadence, repeated sensor clocks, idle frames, delayed signals and silent intervals are modeled on patterns seen in local MQTT recordings. The recordings stay private. Tests run from a clean checkout with Home Assistant's test plugin and optionally a temporary loopback Mosquitto broker.
+
+[status.json](status.json) is the starting MQTT payload for both transports. Each test gets a fresh copy. The simulator changes the fields it needs and publishes through MQTT. [schedule.json](schedule.json) is the input to Home Assistant's `orion_sleep_local.save_curve` action.
+
+| Scenario | Behavior to check |
+| --- | --- |
+| [Solo reconnect](occupancy/solo_reconnect.json) | The second pad picks up one sleeper. After 30 seconds of silence, new readings confirm the overlap again. |
+| [Delayed pickup](occupancy/delayed_pickup.json) | The other pad responds about 16 seconds later. A brief second signal also appears much later during movement. |
+| [Noisy return](occupancy/noisy_return.json) | The pads initially disagree after a gap, then track together again. The first pad to reconnect can be the one picking up an echo. |
+| [Second sleeper](occupancy/second_sleeper.json) | Signals diverge without either pad first clearing. Both sleepers remain detectable after a gap. The schedule replay also checks that Daytime waits for the last departure. |
+| [Sensor liveness](occupancy/sensor_liveness.json) | One sensor loses a rate, freezes, recovers and sends idle frames while the other keeps advancing. |
+| [Power cycle](power_cycle.json) | Follow occupancy starts with a saved target. A return cancels the pending shutoff. Only the final sustained departure stops both zones. |
+
+## Adding a replay
+
+Add a JSON array under `occupancy/` for a scenario that begins with the left zone running and should send no commands. The [replay test](../tests/test_replay.py) discovers these files automatically.
+
+```json
+[
+  {"ticks": 3, "sensor1": [0, 0, 5], "sensor2": [0, 0, 5]},
+  {"ticks": 6, "sensor1": [67, 15, 0], "sensor2": [0, 0, 5]},
+  {"silence_s": 30},
+  {"ticks": 1, "sensor1": "idle", "sensor2": [0, 0, 5]}
+]
+```
+
+- A tick produces two QoS 0 reports 530 ms apart. Both carry the same four-byte sensor clock. Home Assistant's test clock advances without waiting in real time.
+- Each triple holds heart rate, breathing rate and [status code](../docs/protocol.md#sleep-readings) in wire order, bytes 15–17. Use 0 or 255 for a missing rate.
+- `"idle"` sends an empty sensor block. `"frozen"` repeats that pad's previous block, including its clock. `silence_s` pauses both reports while Home Assistant timers continue to run.
+- Keep expected outcomes in [snapshots](../tests/snapshots/) and test assertions. Review changes to the timing, overlap flags, occupancy, power and commands before accepting a new baseline. See [how to run and update snapshots](../docs/development.md#replays-and-snapshots).
+
+Use only synthetic values here. Raw messages can contain sleep readings, network details, serial numbers and timestamps.

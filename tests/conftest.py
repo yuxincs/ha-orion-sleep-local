@@ -3,6 +3,21 @@
 from unittest.mock import Mock
 
 import pytest
+from pytest_homeassistant_custom_component.syrupy import HomeAssistantSnapshotExtension
+from syrupy.assertion import SnapshotAssertion
+
+
+@pytest.fixture
+def snapshot(snapshot: SnapshotAssertion) -> SnapshotAssertion:
+    """Use Home Assistant's serializers for states, registry entries and flows."""
+    return snapshot.use_extension(HomeAssistantSnapshotExtension)
+
+
+@pytest.fixture
+def replay_clock(hass, freezer, monkeypatch):
+    """Allow simulated one-second clock jumps without asyncio slow-task warnings."""
+    monkeypatch.setattr(hass.loop, "slow_callback_duration", 2.0)
+    return freezer
 
 
 @pytest.fixture(autouse=True)

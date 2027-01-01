@@ -1,0 +1,15 @@
+[
+  {"ticks": 3,  "sensor1": [0, 0, 5],   "sensor2": [0, 0, 5]},
+  {"ticks": 1,  "sensor1": [0, 0, 0],   "sensor2": [0, 0, 5]},
+  {"ticks": 9,  "sensor1": [0, 0, 0],   "sensor2": [0, 0, 0]},
+  {"ticks": 14, "sensor1": [60, 13, 0], "sensor2": [62, 14, 0]},
+  {"ticks": 1,  "sensor1": [61, 13, 0], "sensor2": [78, 17, 4]},
+  {"ticks": 30, "sensor1": [61, 13, 0], "sensor2": [77, 19, 0]},
+  {"ticks": 1,  "sensor1": [62, 14, 0], "sensor2": [62, 14, 0]},
+  {"ticks": 36, "sensor1": [60, 14, 0], "sensor2": [76, 18, 0]},
+  {"silence_s": 30},
+  {"ticks": 7,  "sensor1": [62, 14, 0], "sensor2": [63, 14, 0]},
+  {"ticks": 8,  "sensor1": [60, 13, 0], "sensor2": [77, 18, 0]},
+  {"ticks": 6,  "sensor1": [0, 0, 5],   "sensor2": [76, 18, 0]},
+  {"ticks": 3,  "sensor1": [0, 0, 5],   "sensor2": [0, 0, 5]}
+]

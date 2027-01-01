@@ -1,0 +1,23 @@
+{
+  "type": "status",
+  "serial": "SIMULATED_HUB",
+  "fw": {"version": "2.6.3"},
+  "uptime_ms": 100000,
+  "system_state": "SYSTEM_ON",
+  "tec": {
+    "left": {"control_enabled": true, "setpoint": 22},
+    "right": {"control_enabled": false, "setpoint": 24}
+  },
+  "temps": {"ib_left": 21.5, "ib_right": 23},
+  "sensors": {
+    "sensor1": [4, 5, 20, 19, 0, 0, 14, 0, 1, 1, 0, 0, 0, 0, 0, 68, 15, 0, 255, 255, 0, 0, 0, 0],
+    "sensor2": [4, 6, 20, 19, 0, 0, 14, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 5, 255, 255, 0, 0, 0, 0]
+  },
+  "fans": {"quiet_mode": false},
+  "ambient": {"humidity_filtered": 44.5},
+  "wifi": {"rssi": -42, "ssid": "synthetic-network"},
+  "led": {"led_brightness": 20, "idle_r": 255, "idle_g": 128, "idle_b": 16},
+  "water": {"reservoir": 1, "ctank_left": 1, "ctank_right": 1},
+  "errors": {"FAN": 0},
+  "safetyOk": "true"
+}

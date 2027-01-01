@@ -2,10 +2,12 @@
 
 import asyncio
 import json
+from contextlib import asynccontextmanager
 from datetime import timedelta
 from unittest.mock import patch
 
 import pytest
+from homeassistant import config_entries
 from homeassistant.components import mqtt
 from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant, callback
@@ -15,6 +17,7 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.util.unit_system import METRIC_SYSTEM, US_CUSTOMARY_SYSTEM
+from orion_frames import STATUS
 from pytest_homeassistant_custom_component.common import (
     MockConfigEntry,
     async_fire_mqtt_message,
@@ -41,32 +44,22 @@ class Hub:
 
     def __init__(self, hass: HomeAssistant):
         self.hass = hass
-        self.entry = MockConfigEntry(
-            domain=DOMAIN, unique_id=SERIAL, title="Test bed", data={"serial": SERIAL}
-        )
+        self.entry: config_entries.ConfigEntry
         self.commands = []
         self.auto_respond = True
         self.command_received = asyncio.Event()
-        self.raw = {
-            "type": "status",
-            "serial": SERIAL,
-            "fw": {"version": "2.6.3"},
-            "system_state": "SYSTEM_ON",
-            "tec": {
-                "left": {"control_enabled": True, "setpoint": 22},
-                "right": {"control_enabled": False, "setpoint": 24},
-            },
-            "temps": {"ib_left": 21.5, "ib_right": 23},
-            "fans": {"quiet_mode": False},
-            "ambient": {"humidity_filtered": 44.5},
-            "wifi": {"rssi": -42, "ssid": "private"},
-            "sensors": {"sensor1": sensor(0, 0), "sensor2": sensor(0, 5)},
-            "led": {"idle_r": 255, "idle_g": 128, "idle_b": 16, "led_brightness": 20},
-            "water": {"reservoir": 1, "ctank_left": 1, "ctank_right": 1},
-            "errors": {"FAN": 0},
-            "safetyOk": "true",
-            "uptime_ms": 100000,
-        }
+        self.raw = json.loads(STATUS)
+
+    @asynccontextmanager
+    async def connected(self):
+        """Respond on the command topic for the lifetime of this entry."""
+        unsubscribe = await mqtt.async_subscribe(self.hass, IN, self.respond, qos=1)
+        await self.hass.async_block_till_done()
+        try:
+            yield
+        finally:
+            unsubscribe()
+            await self.hass.config_entries.async_unload(self.entry.entry_id)
 
     def entity(self, platform, key):
         entity_id = er.async_get(self.hass).async_get_entity_id(
@@ -90,7 +83,7 @@ class Hub:
 
     def push(self, *, retain=False):
         async_fire_mqtt_message(
-            self.hass, OUT, json.dumps(self.raw), qos=1, retain=retain
+            self.hass, OUT, json.dumps(self.raw), qos=0, retain=retain
         )
 
     @callback
@@ -126,15 +119,28 @@ class Hub:
 @pytest.fixture
 async def hub(hass, mqtt_mock):
     bed = Hub(hass)
+    bed.entry = MockConfigEntry(
+        domain=DOMAIN, unique_id=SERIAL, title="Test bed", data={"serial": SERIAL}
+    )
     bed.entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(bed.entry.entry_id)
-    unsubscribe = await mqtt.async_subscribe(hass, IN, bed.respond, qos=1)
-    await hass.async_block_till_done()
-    try:
+    async with bed.connected():
         yield bed
-    finally:
-        unsubscribe()
-        await hass.config_entries.async_unload(bed.entry.entry_id)
+
+
+@pytest.fixture
+async def paired_hub(hass, mqtt_mock):
+    """Add a new bed through the shared MQTT config flow and use its defaults."""
+    bed = Hub(hass)
+    flow = hass.config_entries.flow
+    menu = await flow.async_init(DOMAIN, context={"source": config_entries.SOURCE_USER})
+    form = await flow.async_configure(menu["flow_id"], {"next_step_id": "shared"})
+    hass.loop.call_soon(bed.push)
+    result = await flow.async_configure(form["flow_id"], {"serial": SERIAL})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    bed.entry = result["result"]
+    async with bed.connected():
+        yield bed
 
 
 async def test_card_entity_discovery(hass, hub):
@@ -269,7 +275,9 @@ async def test_sensor_swap_persists_and_follows_single_sensor_timeout(
     assert not hub.commands
 
 
-async def test_possible_echo_is_unknown_without_duplicate_vitals(hass, hub, freezer):
+async def test_possible_echo_is_unknown_without_duplicate_vitals(
+    hass, hub, freezer, snapshot
+):
     """A sensor echo cannot claim a person is present or absent."""
     for tick in range(12):
         first = sensor(tick, 5 if tick < 2 else 0)
@@ -284,6 +292,7 @@ async def test_possible_echo_is_unknown_without_duplicate_vitals(hass, hub, free
     suspect = hub.state("binary_sensor", "right_occupancy")
     assert suspect.state == "unknown"
     assert suspect.attributes["possible_echo"] is True
+    assert suspect == snapshot(name="overlap")
     assert hub.state("sensor", "right_heart").state == "unknown"
     assert hub.state("sensor", "right_breathing").state == "unknown"
     await _set_sensor_swap(hass, hub, True)
@@ -328,7 +337,8 @@ async def test_overlap_recovery_requires_fresh_reports(
     assert bed.presence == "occupied"
     assert hub.state("binary_sensor", "right_occupancy").attributes["possible_echo"]
     if interruption == "broker":
-        bed.offline()
+        async_dispatcher_send(hass, mqtt.MQTT_CONNECTION_STATE, False)
+        await hass.async_block_till_done()
     else:
         freezer.tick(timedelta(seconds=15))
         async_fire_time_changed(hass)
@@ -339,7 +349,12 @@ async def test_overlap_recovery_requires_fresh_reports(
     assert bed.presence == "unknown"
     assert hub.state("binary_sensor", "left_occupancy").state == STATE_UNAVAILABLE
     assert hub.state("sensor", "right_heart").state == STATE_UNAVAILABLE
-    if interruption == "reboot":
+    if interruption == "broker":
+        async_dispatcher_send(hass, mqtt.MQTT_CONNECTION_STATE, True)
+        hub.push(retain=True)
+        await hass.async_block_till_done()
+        assert hub.state("binary_sensor", "left_occupancy").state == STATE_UNAVAILABLE
+    elif interruption == "reboot":
         hub.raw["uptime_ms"] = 100
     await report(46)
     assert bed.presence == "unknown"
@@ -358,7 +373,7 @@ async def test_overlap_recovery_requires_fresh_reports(
     assert not hub.commands
 
 
-async def test_live_entities_and_diagnostics(hass, hub, freezer):
+async def test_live_entities_and_diagnostics(hass, hub, freezer, snapshot):
     assert hub.state("climate", "left").state == STATE_UNAVAILABLE
     hub.push(retain=True)
     async_fire_mqtt_message(hass, OUT, "bad json")
@@ -366,17 +381,17 @@ async def test_live_entities_and_diagnostics(hass, hub, freezer):
     assert hub.state("climate", "left").state == STATE_UNAVAILABLE
     hub.push()
     await hass.async_block_till_done()
-    assert hub.state("climate", "left").state == "heat_cool"
-    assert hub.state("climate", "right").state == "off"
-    assert hub.state("sensor", "left_temperature").state == "21.5"
-    assert (
-        hub.state("sensor", "left_temperature").attributes["friendly_name"]
-        == "Test bed Left pad temperature"
-    )
-    assert hub.state("sensor", "humidity").state == "44.5"
-    assert hub.state("sensor", "system").state == "SYSTEM_ON"
-    assert hub.state("light", "hub_light").attributes["brightness"] == 51
-    assert hub.state("switch", "quiet_mode").state == "off"
+    for platform, key in (
+        ("climate", "left"),
+        ("climate", "right"),
+        ("sensor", "left_temperature"),
+        ("sensor", "humidity"),
+        ("sensor", "system"),
+        ("light", "hub_light"),
+        ("switch", "quiet_mode"),
+    ):
+        state = hub.state(platform, key)
+        assert state == snapshot(name=state.entity_id)
     for key in ("fault", "safety_problem", "check_water"):
         assert hub.state("binary_sensor", key).state == "off"
     device = dr.async_get(hass).async_get_device_by_identifier(
@@ -386,14 +401,15 @@ async def test_live_entities_and_diagnostics(hass, hub, freezer):
     assert hub.state("binary_sensor", "left_occupancy").state == STATE_UNAVAILABLE
     for tick in (1, 2, 3):
         freezer.tick(timedelta(seconds=1))
-        hub.raw["sensors"] = {"sensor1": sensor(tick, 0), "sensor2": sensor(tick, 5)}
+        for frame in hub.raw["sensors"].values():
+            frame[11:15] = tick.to_bytes(4, "little")
         hub.push()
         await hass.async_block_till_done()
     assert hub.state("binary_sensor", "left_occupancy").state == "on"
     assert hub.state("binary_sensor", "right_occupancy").state == "off"
-    assert hub.state("sensor", "left_heart").state == "68"
-    assert hub.state("sensor", "left_breathing").state == "15"
-    assert hub.state("sensor", "right_breathing").state == "unknown"
+    for key in ("left_heart", "left_breathing", "right_heart", "right_breathing"):
+        state = hub.state("sensor", key)
+        assert state == snapshot(name=state.entity_id)
     assert not hub.commands
     assert await async_get_config_entry_diagnostics(hass, hub.entry) == {
         "connection": "shared",

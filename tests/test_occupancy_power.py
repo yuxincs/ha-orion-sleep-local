@@ -5,20 +5,19 @@ from datetime import timedelta
 from unittest.mock import patch
 
 import pytest
-from homeassistant import config_entries
 from homeassistant.data_entry_flow import FlowResultType
 from pytest_homeassistant_custom_component.common import async_fire_time_changed_exact
 from test_curve_bedtime import arm
 from test_curve_runtime import BEDTIME, start
 from test_curve_runtime import curves as curves
-from test_homeassistant import SERIAL, Hub, sensor
 from test_homeassistant import hub as hub
+from test_homeassistant import paired_hub as paired_hub
+from test_homeassistant import sensor
 
 from custom_components.orion_sleep_local.const import (
     CONF_AUTO_OFF_DELAY,
     CONF_FOLLOW_OCCUPANCY,
     CONF_SWAP_SLEEP_SENSORS,
-    DOMAIN,
 )
 
 pytestmark = pytest.mark.freeze_time(BEDTIME)
@@ -78,28 +77,21 @@ def idle(hub):
         hub.raw["tec"][side]["control_enabled"] = False
 
 
-async def test_new_bed_follows_occupancy_and_remembers_turning_it_off(hass, mqtt_mock):
+async def test_new_bed_follows_occupancy_and_remembers_turning_it_off(
+    hass, mqtt_mock, paired_hub, snapshot
+):
     """Create a bed through HA, including the live switch and a real reload."""
-    bed = Hub(hass)
-    flow = hass.config_entries.flow
-    menu = await flow.async_init(DOMAIN, context={"source": config_entries.SOURCE_USER})
-    form = await flow.async_configure(menu["flow_id"], {"next_step_id": "shared"})
-    hass.loop.call_soon(bed.push)
-    result = await flow.async_configure(form["flow_id"], {"serial": SERIAL})
-    assert result["type"] is FlowResultType.CREATE_ENTRY
-    bed.entry = result["result"]
-    await hass.async_block_till_done()
-    try:
-        switch = bed.state("switch", "follow_occupancy")
-        assert switch.state == "on"
-        assert switch.attributes[CONF_AUTO_OFF_DELAY] == 30
-        await bed.call("switch", "follow_occupancy", "turn_off")
-        assert bed.entry.options[CONF_FOLLOW_OCCUPANCY] is False
-        assert await hass.config_entries.async_reload(bed.entry.entry_id)
-        assert bed.state("switch", "follow_occupancy").state == "off"
-        mqtt_mock.async_publish.assert_not_called()
-    finally:
-        await hass.config_entries.async_unload(bed.entry.entry_id)
+    bed = paired_hub
+    switch = bed.state("switch", "follow_occupancy")
+    assert switch.state == "on"
+    assert switch.attributes[CONF_AUTO_OFF_DELAY] == 30
+    assert bed.entry == snapshot(name="paired")
+    assert switch == snapshot(name="follow-occupancy")
+    await bed.call("switch", "follow_occupancy", "turn_off")
+    assert bed.entry.options[CONF_FOLLOW_OCCUPANCY] is False
+    assert await hass.config_entries.async_reload(bed.entry.entry_id)
+    assert bed.state("switch", "follow_occupancy").state == "off"
+    mqtt_mock.async_publish.assert_not_called()
 
 
 async def test_existing_bed_without_saved_choice_stays_off(hass, hub, report):

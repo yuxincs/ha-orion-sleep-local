@@ -10,8 +10,10 @@ from pathlib import Path
 import aiomqtt
 import pytest
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.event import async_track_state_change_event
+from orion_frames import STATUS, TESTDATA, sensor_reports
 from paho.mqtt.subscribeoptions import SubscribeOptions
 from pytest_homeassistant_custom_component.common import (
     MockConfigEntry,
@@ -60,21 +62,12 @@ async def broker_port(
 
 
 def _status(left_target: float, *, running: bool = True, enabled: bool = True) -> str:
-    return json.dumps(
-        {
-            "type": "status",
-            "serial": "SIM123",
-            "system_state": "SYSTEM_ON" if running else "SYSTEM_OFF",
-            "tec": {
-                "left": {"control_enabled": enabled, "setpoint": left_target},
-                "right": {"control_enabled": False, "setpoint": 24},
-            },
-            "temps": {"ib_left": 23, "ib_right": 24},
-            "safetyOk": True,
-            "water": {"reservoir": 1, "ctank_left": 1, "ctank_right": 1},
-            "errors": {"PUMP_CURRENT": 0},
-        }
-    )
+    report = json.loads(STATUS)
+    report["serial"] = "SIM123"
+    report["system_state"] = "SYSTEM_ON" if running else "SYSTEM_OFF"
+    report["tec"]["left"].update(control_enabled=enabled, setpoint=left_target)
+    report["temps"].update(ib_left=23, ib_right=24)
+    return json.dumps(report)
 
 
 @pytest.fixture
@@ -119,6 +112,60 @@ async def _report_until_ready(
         await hub.publish("orion/SIM123/out", report, qos=0)
         await asyncio.sleep(0.05)
     assert state.attributes["current_temperature"] == 23
+
+
+@pytest.mark.freeze_time(BEDTIME, tick=True)
+async def test_solo_reconnect_over_mqtt(hass, loopback, replay_clock, snapshot):
+    """Exercise the dedicated MQTT client with the same solo trace as shared MQTT."""
+    entry, hub, left = loopback
+    async with asyncio.timeout(5):
+        await _report_until_ready(hass, hub, left, running=True)
+
+    registry = er.async_get(hass)
+    occupancy = [
+        registry.async_get_entity_id(
+            "binary_sensor", DOMAIN, f"SIM123_{side}_occupancy"
+        )
+        for side in ("left", "right")
+    ]
+    humidity = registry.async_get_entity_id("sensor", DOMAIN, "SIM123_humidity")
+    assert humidity and all(occupancy)
+    received = asyncio.Event()
+    raw = json.loads(_status(22))
+    start = raw["uptime_ms"]
+
+    @callback
+    def on_humidity(event):
+        current = event.data["new_state"]
+        if current and current.state == str(raw["ambient"]["humidity_filtered"]):
+            received.set()
+
+    # Change the simulated humidity with every publish, including repeated
+    # sensor clocks. Wait for HA to consume that report before moving time.
+    entry.async_on_unload(async_track_state_change_event(hass, [humidity], on_humidity))
+    history = []
+    path = TESTDATA / "occupancy" / "solo_reconnect.json"
+    async for at, sensors in sensor_reports(hass, replay_clock, path):
+        if sensors is not None:
+            raw["sensors"] = sensors
+            raw["uptime_ms"] = start + at
+            raw["ambient"]["humidity_filtered"] = (
+                42.5 if raw["ambient"]["humidity_filtered"] == 43.5 else 43.5
+            )
+            received.clear()
+            async with asyncio.timeout(5):
+                await hub.publish("orion/SIM123/out", json.dumps(raw), qos=0)
+                await received.wait()
+        await hass.async_block_till_done()
+        primary, other = (hass.states.get(entity_id) for entity_id in occupancy)
+        assert other.state != "on"
+        pair = f"left {primary.state} | right {other.state}"
+        if other.attributes.get("possible_echo"):
+            pair += " (echo)"
+        if not history or pair != history[-1]:
+            history.append(pair)
+    assert not len(hub.messages)
+    assert history == snapshot
 
 
 async def test_climate_round_trip(hass: HomeAssistant, loopback) -> None:

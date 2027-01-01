@@ -19,6 +19,24 @@ uv pip install -r requirements-test.txt
 
 The loopback test runs a temporary broker on an OS-assigned port at `127.0.0.1` and skips when Mosquitto is missing. Other tests use synthetic frames and mocks. The packaging script writes a versioned ZIP and a standalone `orion-sleep-preview.html` under `dist/`.
 
+### Replays and snapshots
+
+Start new behavior tests with the [synthetic MQTT fixtures](../testdata/README.md). The [replays](../tests/test_replay.py) pair a bed through the Home Assistant config flow, feed reports through shared MQTT, invoke services, and check entity states and outgoing commands. The [loopback suite](../tests/test_loopback.py) also sends the solo reconnect scenario through Mosquitto and the dedicated MQTT client.
+
+```sh
+.venv/bin/python -m pytest tests/test_replay.py tests/test_loopback.py
+```
+
+The Home Assistant Syrupy extension normalizes generated IDs and timestamps. [Snapshots](../tests/snapshots/) include native entity states and compact timelines. Each timeline shows elapsed seconds, each pad's occupancy and heart/breathing readings, hub state, left and right climate modes, and any active schedule phase. Command lines show the MQTT payload.
+
+To update an intentionally changed scenario, run its test with `--snapshot-update`, review the generated `.ambr` file alongside the fixture, then rerun without that flag. For example, to change the solo reconnect scenario, run these commands.
+
+```sh
+.venv/bin/python -m pytest tests/test_replay.py tests/test_loopback.py -k solo_reconnect --snapshot-update
+git diff -- tests/snapshots
+.venv/bin/python -m pytest tests/test_replay.py tests/test_loopback.py -k solo_reconnect
+```
+
 ## Dashboard tests
 
 Open [examples/card.html](../examples/card.html) from your local checkout to try the card with simulated data.

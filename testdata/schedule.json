@@ -1,0 +1,11 @@
+{
+  "unit": "°C",
+  "points": [
+    {"time": "22:00", "temperature": 21},
+    {"time": "00:00", "temperature": 19},
+    {"time": "04:00", "temperature": 22},
+    {"time": "06:59", "temperature": 23, "name": "Warm up"},
+    {"time": "07:00", "temperature": 25},
+    {"time": "09:00", "temperature": 24}
+  ]
+}

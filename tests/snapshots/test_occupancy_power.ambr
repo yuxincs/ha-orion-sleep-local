@@ -1,0 +1,40 @@
+# serializer version: 1
+# name: test_new_bed_follows_occupancy_and_remembers_turning_it_off[follow-occupancy]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      'auto_off_delay': 30,
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'switch',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Orion Sleep ED_HUB Follow occupancy',
+    }),
+    'context': <ANY>,
+    'entity_id': 'switch.orion_sleep_ed_hub_follow_occupancy',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'on',
+  })
+# ---
+# name: test_new_bed_follows_occupancy_and_remembers_turning_it_off[paired]
+  ConfigEntrySnapshot({
+    'data': dict({
+      'serial': 'SIMULATED_HUB',
+    }),
+    'disabled_by': None,
+    'discovery_keys': dict({
+    }),
+    'domain': 'orion_sleep_local',
+    'entry_id': <ANY>,
+    'minor_version': 3,
+    'options': dict({
+      'follow_occupancy': True,
+    }),
+    'pref_disable_new_entities': False,
+    'pref_disable_polling': False,
+    'source': 'user',
+    'subentries': list([
+    ]),
+    'title': 'Orion Sleep ED_HUB',
+    'unique_id': 'SIMULATED_HUB',
+    'version': 1,
+  })
+# ---
