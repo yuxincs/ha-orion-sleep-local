@@ -207,6 +207,113 @@ def test_late_arrival_is_independent_even_if_rates_coincide() -> None:
     assert bed.readings["left"] == bed.readings["right"] == Reading(True, 63, 14)
 
 
+@pytest.mark.parametrize("lag", [4, 15, 120])
+def test_delayed_pickup_waits_for_rates_and_tracks_near_matches(lag) -> None:
+    bed = empty_bed()
+    start = 2 + lag
+    for t in range(2, start + 100):
+        other = sample(t, 5)
+        if t >= start:
+            other = (
+                Sample(t.to_bytes(4), 0, None, None)
+                if t < start + 10
+                else sample(t, heart=65, breathing=15)
+            )
+        feed(bed, t, other, sample(t))
+        if t >= start:
+            assert bed.readings["left"] == Reading(possible_echo=True)
+            assert bed.readings["right"] == Reading(True, 63, 14)
+            assert bed.presence(t) == "occupied"
+
+
+def test_noisy_first_readings_do_not_disable_comparison() -> None:
+    bed = empty_bed()
+    for t in range(2, 70):
+        other = sample(t, 5) if t < 12 else sample(t, heart=82 if t < 18 else 64)
+        feed(bed, t, sample(t), other)
+        if t == 17:
+            assert bed.readings["right"] == Reading(True, 82, 14)
+    assert bed.readings["right"] == Reading(possible_echo=True)
+
+
+def test_late_pulse_while_rates_settle_does_not_add_a_sleeper() -> None:
+    bed = empty_bed()
+    for t in range(2, 130):
+        feed(bed, t, sample(t), sample(t, 5))
+    for t in range(130, 145):
+        other = Sample(t.to_bytes(4), 0, None, None) if t < 140 else sample(t, heart=64)
+        feed(bed, t, sample(t), other)
+        assert bed.readings["right"].occupied is not True
+        assert bed.presence(t) == "occupied"
+    feed(bed, 145, sample(145), sample(145, 5))
+    assert bed.readings["right"] == Reading(False)
+    # A later, sustained arrival is independent even with no rates at all.
+    for t in range(146, 165):
+        feed(bed, t, sample(t), Sample(t.to_bytes(4), 0, None, None))
+    assert bed.readings["right"] == Reading(True)
+
+
+def test_reassessing_agreement_cannot_hide_established_independent_sleepers() -> None:
+    bed = empty_bed()
+    for t in range(2, 190):
+        other = sample(t, 5) if t < 9 else sample(t, heart=83 if t < 72 else 63)
+        feed(bed, t, sample(t), other)
+        if t >= 12:
+            assert bed.readings["right"].occupied is True
+
+
+@pytest.mark.parametrize("gap", [16, 30, 61])
+@pytest.mark.parametrize("different", [True, False])
+def test_gap_requires_new_evidence_before_reusing_overlap(gap, different) -> None:
+    bed = empty_bed()
+    for t in range(2, 21):
+        feed(bed, t, sample(t, 5) if t == 2 else sample(t, heart=65), sample(t))
+    assert bed.readings["left"] == Reading(possible_echo=True)
+    bed.expire(35)
+    assert bed.readings == {"left": None, "right": None}
+    assert bed.presence(35) == "unknown"
+
+    start = 20 + gap
+    heart = 82 if different else 65
+    feed(bed, start, sample(30, heart=heart), sample(30))
+    assert bed.readings == {"left": None, "right": None}
+    for t in range(start + 1, start + 8):
+        feed(bed, t, sample(t, heart=heart), sample(t))
+    assert bed.readings["right"] == Reading(True, 63, 14)
+    if different or gap > 60:
+        assert bed.readings["left"] == Reading(True, heart, 14)
+    else:
+        assert bed.readings["left"] == Reading(possible_echo=True)
+
+
+def test_resuming_with_idle_packets_and_a_noisy_minute() -> None:
+    bed = empty_bed()
+    for t in range(2, 21):
+        feed(bed, t, sample(t), sample(t, 5) if t == 2 else sample(t))
+    bed.disconnect()
+    feed(bed, 50, "idle", "idle")
+    feed(bed, 51, "idle", sample(51))
+    for t in range(52, 190):
+        # A moderate difference at first, then sustained agreement beyond the
+        # ordinary acquisition window. A known pair gets a longer comparison.
+        feed(bed, t, sample(t), sample(t, heart=69 if t < 152 else 64))
+        if t == 150:
+            assert bed.readings["right"] == Reading(True, 69, 14)
+    assert bed.readings["left"] == Reading(True, 63, 14)
+    assert bed.readings["right"] == Reading(possible_echo=True)
+
+
+@pytest.mark.parametrize("code", [5, 1])
+def test_a_clear_or_invalid_report_on_recovery_forgets_the_previous_order(code) -> None:
+    bed = empty_bed()
+    for t in range(2, 21):
+        feed(bed, t, sample(t), sample(t, 5) if t == 2 else sample(t))
+    feed(bed, 50, sample(50, code), sample(50, code))
+    for t in range(51, 59):
+        feed(bed, t, sample(t), sample(t))
+    assert bed.readings["left"] == bed.readings["right"] == Reading(True, 63, 14)
+
+
 @pytest.mark.parametrize("startup", [False, True])
 def test_coincident_arrivals_with_different_tick_cadences_are_not_ordered(
     startup,

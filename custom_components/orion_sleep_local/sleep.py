@@ -4,7 +4,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from typing import Literal
 
-from .const import OCCUPANCY_DELAY, SENSOR_TIMEOUT, SIDES
+from .const import OCCUPANCY_DELAY, RECONNECT_WINDOW, SENSOR_TIMEOUT, SIDES
 from .protocol import OCCUPIED_CODES, Report, Sample, Status
 
 IDLE_TIMEOUT = 10
@@ -33,6 +33,7 @@ class _Tracker:
     last_tick: float = 0
     since: float | None = None
     arrival: float | None = None
+    started_without_rates: bool = False
     reading: Reading | None = None
     idle: bool = False
 
@@ -63,6 +64,7 @@ class _Tracker:
         # report can clear detection but can never finish confirming it.
         if report.status not in OCCUPIED_CODES:
             self.since = self.arrival = None
+            self.started_without_rates = False
             state = Reading(False) if report.status == 5 else Reading()
         else:
             if (
@@ -73,6 +75,9 @@ class _Tracker:
                 and self.reading.occupied is False
             ):
                 self.arrival = now
+                self.started_without_rates = (
+                    report.heart is None and report.breathing is None
+                )
             if self.since is None:
                 self.since = now
             state = self.reading or Reading()
@@ -89,6 +94,7 @@ class _Tracker:
 
     def reset(self) -> None:
         self.sample = self.since = self.arrival = self.reading = None
+        self.started_without_rates = False
         self.idle = False
 
 
@@ -103,24 +109,26 @@ class _Comparison:
 
 @dataclass(slots=True)
 class _Overlap:
-    """Check a second arrival while the first side is still being confirmed."""
+    """Compare an ordered pair of arrivals, even during noisy acquisition."""
 
     first: _Tracker
     second: _Tracker
     started: float
+    resuming: bool = False
+    echo: bool = field(default=True, init=False)
     paired_at: float = float("-inf")
     pairs: deque[_Comparison] = field(
         default_factory=lambda: deque(maxlen=2 * ECHO_WINDOW)
     )
 
-    def possible_echo(self, now: float) -> bool:
-        """Only compare a pair when both clocks have advanced."""
+    def update(self, now: float) -> bool:
+        """Return whether to keep comparing. Only sample two advancing clocks."""
         a, b = self.first.sample, self.second.sample
         if (
             a is None
             or b is None
-            or self.first.arrival is None
-            or self.second.arrival != self.started
+            or a.status not in OCCUPIED_CODES
+            or b.status not in OCCUPIED_CODES
         ):
             return False
         if min(self.first.last_tick, self.second.last_tick) > self.paired_at:
@@ -129,21 +137,7 @@ class _Overlap:
         while self.pairs and now - self.pairs[0].at >= ECHO_WINDOW:
             self.pairs.popleft()
 
-        # The sensor can report presence before it has usable rates. Give
-        # borderline initial readings a few ticks, never an unlimited hold.
         age = now - self.started
-        matches = sum(pair.close for pair in self.pairs)
-        if not matches:
-            return (
-                age < SENSOR_TIMEOUT
-                and len(self.pairs) < 3
-                and not any(pair.separate for pair in self.pairs)
-            )
-        if age >= ACQUISITION_WINDOW and matches < 3:
-            return False
-        if age >= ECHO_WINDOW and matches * 10 < len(self.pairs):
-            return False
-
         # Either signal can distinguish two people. A chance match must
         # not restart the entire separation period.
         if age >= SEPARATION_WINDOW:
@@ -152,6 +146,32 @@ class _Overlap:
                 recent
             ):
                 return False
+
+        # A bad first estimate allows both sides to confirm. Look for sustained
+        # agreement during acquisition, or for a full window when the pair was
+        # already tracking together before a brief interruption.
+        if not self.echo:
+            if age >= (ECHO_WINDOW if self.resuming else ACQUISITION_WINDOW):
+                return False
+            recent = [pair for pair in self.pairs if now - pair.at < 30]
+            self.echo = (
+                len(recent) >= 12
+                and recent[-1].at - recent[0].at >= 10
+                and sum(pair.close for pair in recent) >= 0.8 * len(recent)
+            )
+            return True
+
+        matches = sum(pair.close for pair in self.pairs)
+        if age >= ACQUISITION_WINDOW and matches < 3:
+            return False
+        if age >= ECHO_WINDOW and matches * 10 < len(self.pairs):
+            return False
+        if not matches:
+            self.echo = (
+                age < SENSOR_TIMEOUT
+                and len(self.pairs) < 3
+                and not any(pair.separate for pair in self.pairs)
+            )
         return True
 
     def compare(self, a: Sample, b: Sample, now: float) -> None:
@@ -180,6 +200,7 @@ class SleepSensors:
     def __init__(self) -> None:
         self._sides = {side: _Tracker() for side in SIDES}
         self._overlap: _Overlap | None = None
+        self._prior_order: tuple[_Tracker, _Tracker, float] | None = None
 
     @property
     def readings(self) -> dict[str, Reading | None]:
@@ -212,11 +233,44 @@ class SleepSensors:
             default=None,
         )
 
+    def _interrupt_overlap(self) -> None:
+        """Keep only the order of a corroborated echo across a short gap."""
+        overlap, self._overlap = self._overlap, None
+        if overlap and overlap.echo and sum(p.close for p in overlap.pairs) >= 3:
+            last = min(overlap.first.last_tick, overlap.second.last_tick)
+            self._prior_order = overlap.first, overlap.second, last + RECONNECT_WINDOW
+
+    def disconnect(self) -> None:
+        """Drop every reading and require new sensor clocks after a disconnect."""
+        self._interrupt_overlap()
+        for tracker in self._sides.values():
+            tracker.reset()
+
     def expire(self, now: float) -> None:
         for tracker in self._sides.values():
             if tracker.deadline is not None and now >= tracker.deadline:
+                self._interrupt_overlap()
                 tracker.reset()
-                self._overlap = None
+
+    def _resume_overlap(self, now: float) -> None:
+        """An idle packet may precede the first real pair on reconnect."""
+        if self._prior_order is None:
+            return
+        first, second, until = self._prior_order
+        self._prior_order = None
+        if now >= until:
+            return
+        for tracker in (first, second):
+            if tracker.since is None:
+                if not tracker.idle:
+                    return  # Clear, invalid or missing.
+            elif now - tracker.since > OCCUPANCY_DELAY:
+                return  # One side returned by itself.
+        if first.since is None or second.since is None:
+            self._prior_order = first, second, until
+            return
+        # The returning snapshot is a baseline, never evidence of agreement.
+        self._overlap = _Overlap(first, second, now, resuming=True, paired_at=now)
 
     def update(self, status: Status, now: float) -> None:
         self.expire(now)
@@ -226,42 +280,49 @@ class SleepSensors:
         for side, tracker in self._sides.items():
             tracker.update(status.zones[side].report, now)
         self.expire(now)
+        self._resume_overlap(now)
 
-        # A single arrival can trigger both pads before either has rates.
-        # Require two observed empty-to-occupied transitions in a known order.
-        # Never choose a side from a tie, startup snapshots or power settings.
+        # A single sleeper can trigger the other pad well after the first
+        # side confirms. Require two live transitions in a known order.
         left, right = self._sides.values()
         for first, second in ((left, right), (right, left)):
             if (
                 second.arrival == now
                 and first.arrival is not None
-                and 0 < now - first.arrival <= OCCUPANCY_DELAY
+                and 0 < now - first.arrival <= MAX_ECHO_ONSET
             ):
                 self._overlap = _Overlap(first, second, now)
         if self._overlap is not None:
-            if self._overlap.possible_echo(now):
-                if self._overlap.first.reading and self._overlap.first.reading.occupied:
+            if self._overlap.update(now):
+                first_reading = self._overlap.first.reading
+                if self._overlap.echo and first_reading and first_reading.occupied:
                     self._overlap.second.withhold()
                 return
             self._overlap = None
 
-        # Outside the joint arrival window, retain the stricter exact-match
-        # check against a single already established side.
+        # A new signal much later in the night may be a brief pulse with no
+        # rates. Give it time to settle without delaying the first sleeper.
         if len(established) == 1:
             source = established[0]
             other = right if source is left else left
             if (
                 source.since is None
                 or other.arrival is None
-                or not 0 < other.arrival - source.since <= MAX_ECHO_ONSET
+                or other.arrival <= source.since
+                or (a := source.reading) is None
+                or not a.occupied
+                or (b := other.sample) is None
             ):
                 return
-            if (
-                (a := source.reading)
-                and a.occupied
+            if other.started_without_rates and now - other.arrival < SENSOR_TIMEOUT:
+                other.withhold()
+            # If we joined mid-session, we only know the first pad was
+            # already occupied. Require an exact copy to extend the hold.
+            elif (
+                source.arrival is None
+                and other.arrival - source.since <= MAX_ECHO_ONSET
                 and a.heart is not None
                 and a.breathing is not None
-                and (b := other.sample)
                 and (b.heart, b.breathing) == (a.heart, a.breathing)
             ):
                 other.withhold()

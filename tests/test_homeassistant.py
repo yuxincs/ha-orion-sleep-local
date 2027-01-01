@@ -305,6 +305,59 @@ async def test_possible_echo_is_unknown_without_duplicate_vitals(hass, hub, free
     assert not hub.commands
 
 
+@pytest.mark.parametrize("interruption", ["broker", "timeout", "reboot"])
+async def test_overlap_recovery_requires_fresh_reports(
+    hass, hub, freezer, interruption
+):
+    """An outage clears live readings. A hub reboot also clears arrival order."""
+    bed = hub.entry.runtime_data
+    await hub.call("switch", "follow_occupancy", "turn_on")
+
+    async def report(tick):
+        hub.raw["sensors"] = {
+            "sensor1": sensor(tick, 5 if tick < 2 else 0),
+            "sensor2": sensor(tick, 5 if tick < 8 else 0),
+        }
+        hub.raw["sensors"]["sensor2"][15:17] = [70, 16]
+        hub.push()
+        await hass.async_block_till_done()
+        freezer.tick(timedelta(seconds=1))
+
+    for tick in range(16):
+        await report(tick)
+    assert bed.presence == "occupied"
+    assert hub.state("binary_sensor", "right_occupancy").attributes["possible_echo"]
+    if interruption == "broker":
+        bed.offline()
+    else:
+        freezer.tick(timedelta(seconds=15))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+        freezer.tick(timedelta(seconds=14))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+    assert bed.presence == "unknown"
+    assert hub.state("binary_sensor", "left_occupancy").state == STATE_UNAVAILABLE
+    assert hub.state("sensor", "right_heart").state == STATE_UNAVAILABLE
+    if interruption == "reboot":
+        hub.raw["uptime_ms"] = 100
+    await report(46)
+    assert bed.presence == "unknown"
+    for tick in range(47, 54):
+        await report(tick)
+    assert bed.presence == "occupied"
+    assert hub.state("binary_sensor", "left_occupancy").state == "on"
+    other = hub.state("binary_sensor", "right_occupancy")
+    if interruption == "reboot":
+        assert other.state == "on"
+        assert "possible_echo" not in other.attributes
+    else:
+        assert other.state == "unknown"
+        assert other.attributes["possible_echo"]
+        assert hub.state("sensor", "right_heart").state == "unknown"
+    assert not hub.commands
+
+
 async def test_live_entities_and_diagnostics(hass, hub, freezer):
     assert hub.state("climate", "left").state == STATE_UNAVAILABLE
     hub.push(retain=True)

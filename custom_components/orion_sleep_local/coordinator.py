@@ -243,7 +243,10 @@ class OrionCoordinator(DataUpdateCoordinator[Status | None]):
             )
         if self._pending and not self._pending[1].done():
             self._pending[1].set_result(False)
-        self._sleep = SleepSensors()
+        if self.recovering:
+            self._sleep.disconnect()
+        else:
+            self._sleep = SleepSensors()
         self.readings = self._sleep.readings
         self.occupancy_power.reset()
         if self.data is not None:
