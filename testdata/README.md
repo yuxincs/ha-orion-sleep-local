@@ -1,6 +1,6 @@
-# Synthetic Orion reports
+# Orion replay data
 
-These fixtures use invented identifiers, readings and timelines. The report cadence, repeated sensor clocks, idle frames, delayed signals and silent intervals are modeled on patterns seen in local MQTT recordings. The recordings stay private. Tests run from a clean checkout with Home Assistant's test plugin and optionally a temporary loopback Mosquitto broker.
+These fixtures use invented identifiers, readings and sensor clocks. The report cadence, repeated clocks, idle frames, delayed signals and silent intervals are modeled on patterns seen in local MQTT recordings. The recordings stay private. Tests run from a clean checkout with Home Assistant's test plugin and optionally a temporary loopback Mosquitto broker.
 
 [status.json](status.json) is the starting MQTT payload for both transports. Each test gets a fresh copy. The simulator changes the fields it needs and publishes through MQTT. [schedule.json](schedule.json) is the input to Home Assistant's `orion_sleep_local.save_curve` action.
 
@@ -17,6 +17,19 @@ These fixtures use invented identifiers, readings and timelines. The report cade
 | [Second sleeper](occupancy/second_sleeper.json) | Signals diverge without either pad first clearing. Both sleepers remain detectable after a gap. The schedule replay also checks that Daytime waits for the last departure. |
 | [Sensor liveness](occupancy/sensor_liveness.json) | One sensor loses a rate, freezes, recovers and sends idle frames while the other keeps advancing. |
 | [Power cycle](power_cycle.json) | A sleeper starts one side with a saved target. The other side starts while the first side's countdown continues. Each side turns off independently. |
+
+## False double occupancy
+
+[false_double_occupancy.json](false_double_occupancy.json) preserves the order of comparisons between two active pads during confirmed one-person and two-person periods. Each row represents a minute. Each character represents one pair of fresh sensor readings after both clocks advanced. Repeats and idle packets are omitted.
+
+- `C` means the rates were close, within 4 beats/min and 3 breaths/min.
+- `D` means the rates differed by more than 10 beats/min or 4 breaths/min.
+- `I` means the differences fell between those thresholds.
+- `?` means at least one rate was missing.
+
+The file contains no measured rates, device identifiers, raw messages or timestamps. The [simulator](../tests/orion_frames.py) assigns synthetic readings to the four categories and spaces the comparisons evenly within each minute.
+
+The [regression tests](../tests/test_replay.py) start with no known arrival order at one-minute intervals and replay three minutes at a time. All 79 overlapping solo windows must stay ambiguous. All seven two-person windows must confirm both sleepers. The solo window with the longest initial run of distinct readings also runs through Home Assistant to check entity states and verify that neither zone starts.
 
 ## Adding a replay
 

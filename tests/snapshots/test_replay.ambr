@@ -116,6 +116,12 @@
     '152.43s  MQTT CLEAR LEFT',
   ])
 # ---
+# name: test_false_double_occupancy
+  list([
+    '  0.00s  left unavailable unavailable/unavailable | right unavailable unavailable/unavailable | SYSTEM_ON | off | off',
+    '  1.00s  left unknown (echo) unknown/unknown | right unknown (echo) unknown/unknown | SYSTEM_ON | off | off',
+  ])
+# ---
 # name: test_follow_occupancy
   list([
     '  0.00s  left off unknown/unknown | right off unknown/unknown | SYSTEM_OFF | off | off',

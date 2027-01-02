@@ -4,11 +4,13 @@ import asyncio
 import json
 
 import pytest
-from orion_frames import TESTDATA, sensor_reports
-from test_homeassistant import IN, Hub
+from orion_frames import OVERLAP, STATUS, TESTDATA, comparison_reports, sensor_reports
+from test_homeassistant import IN, OUT, Hub
 from test_homeassistant import paired_hub as paired_hub
 
 from custom_components.orion_sleep_local.const import DOMAIN
+from custom_components.orion_sleep_local.protocol import parse_status
+from custom_components.orion_sleep_local.sleep import SleepSensors
 
 pytestmark = pytest.mark.freeze_time("2026-02-02 06:58:30+00:00")
 
@@ -24,13 +26,13 @@ def pad(hub: Hub, side: str) -> str:
     return f"{side} {occupancy.state}{' (echo)' if echo else ''} {heart}/{breathing}"
 
 
-async def replay(hub: Hub, freezer, path):
+async def replay(hub: Hub, freezer, source):
     """Snapshot every change, including short-lived errors between checkpoints."""
     start = hub.raw["uptime_ms"]
     previous = None
     history = []
     sent = 0
-    async for at, sensors in sensor_reports(hub.hass, freezer, path):
+    async for at, sensors in sensor_reports(hub.hass, freezer, source):
         if sensors is not None:
             hub.raw["uptime_ms"] = start + at
             hub.raw["sensors"] = sensors
@@ -82,6 +84,43 @@ async def test_occupancy(path, paired_hub, mqtt_mock, replay_clock, snapshot):
     }
     assert paired_hub.commands == expected[path.stem]
     assert mqtt_mock.async_publish.call_count == len(paired_hub.commands)
+    assert history == snapshot
+
+
+@pytest.mark.parametrize("case,windows", [("one_sleeper", 79), ("two_sleepers", 7)])
+def test_recorded_restarts(case, windows):
+    """Start with no arrival order at every minute of the redacted recording."""
+    assert set(OVERLAP) == {"one_sleeper", "two_sleepers"}
+    minutes = OVERLAP[case]
+    assert len(minutes) == windows + 2
+    assert all(row and set(row) <= set("CID?") for row in minutes)
+    raw = json.loads(STATUS)
+    for start in range(windows):
+        bed = SleepSensors()
+        elapsed = 0
+        for delay, sensors in comparison_reports(minutes[start : start + 3]):
+            elapsed += delay
+            raw["sensors"] = sensors
+            status = parse_status(OUT, json.dumps(raw))
+            assert status is not None
+            bed.update(status, elapsed / 1000)
+            if case == "one_sleeper" and elapsed:
+                # Neither pad has priority. Catch even a transient false start.
+                assert all(
+                    r and r.possible_echo and r.occupied is None
+                    for r in bed.readings.values()
+                ), (start, elapsed)
+        if case == "two_sleepers":
+            assert all(r and r.occupied for r in bed.readings.values()), start
+
+
+async def test_false_double_occupancy(paired_hub, mqtt_mock, replay_clock, snapshot):
+    """Replay the longest initial run of distinct solo readings through HA."""
+    paired_hub.raw["tec"]["left"]["control_enabled"] = False
+    minutes = OVERLAP["one_sleeper"][73:76]
+    history = await replay(paired_hub, replay_clock, minutes)
+    assert not paired_hub.commands
+    mqtt_mock.async_publish.assert_not_called()
     assert history == snapshot
 
 
