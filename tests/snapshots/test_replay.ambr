@@ -94,6 +94,7 @@
 # name: test_daytime_waits_for_both_sleepers[timeline]
   list([
     '  0.00s  left off unknown/unknown | right off unknown/unknown | SYSTEM_ON | heat_cool | off | late_night (following)',
+    '  4.24s  left off unknown/unknown | right unknown (echo) unknown/unknown | SYSTEM_ON | heat_cool | off | late_night (following)',
     '  6.36s  left on unknown/unknown | right unknown (echo) unknown/unknown | SYSTEM_ON | heat_cool | heat_cool | late_night (following)',
     '  6.36s  MQTT SET RIGHT 24',
     ' 13.78s  left on 60/13 | right unknown (echo) unknown/unknown | SYSTEM_ON | heat_cool | heat_cool | late_night (following)',
@@ -108,9 +109,8 @@
     '115.17s  left unavailable unavailable/unavailable | right unavailable unavailable/unavailable | SYSTEM_ON | heat_cool | heat_cool | wake_up (waiting)',
     '120.17s  left unavailable unavailable/unavailable | right unavailable unavailable/unavailable | unavailable | unavailable | unavailable | wake_up (reconnecting)',
     '130.17s  left unavailable unavailable/unavailable | right unavailable unavailable/unavailable | SYSTEM_ON | heat_cool | heat_cool | wake_up (waiting)',
-    '131.23s  left unknown unknown/unknown | right unknown unknown/unknown | SYSTEM_ON | heat_cool | heat_cool | wake_up (waiting)',
-    '133.35s  left on 62/14 | right on 63/14 | SYSTEM_ON | heat_cool | heat_cool | wake_up (waiting)',
-    '137.59s  left on 60/13 | right on 77/18 | SYSTEM_ON | heat_cool | heat_cool | wake_up (waiting)',
+    '131.23s  left unknown (echo) unknown/unknown | right unknown (echo) unknown/unknown | SYSTEM_ON | heat_cool | heat_cool | wake_up (waiting)',
+    '145.01s  left on 60/13 | right on 77/18 | SYSTEM_ON | heat_cool | heat_cool | wake_up (waiting)',
     '146.07s  left off unknown/unknown | right on 76/18 | SYSTEM_ON | heat_cool | heat_cool | wake_up (waiting)',
     '152.43s  left off unknown/unknown | right off unknown/unknown | SYSTEM_ON | off | heat_cool | daytime (scheduled)',
     '152.43s  MQTT CLEAR LEFT',
@@ -119,6 +119,7 @@
 # name: test_follow_occupancy
   list([
     '  0.00s  left off unknown/unknown | right off unknown/unknown | SYSTEM_OFF | off | off',
+    '  4.24s  left off unknown/unknown | right unknown (echo) unknown/unknown | SYSTEM_OFF | off | off',
     '  6.36s  left on unknown/unknown | right unknown (echo) unknown/unknown | PENDING_ON | off | heat_cool',
     '  6.36s  MQTT SET RIGHT 27',
     '  6.36s  MQTT SYSTEM ON',
@@ -127,7 +128,7 @@
     ' 40.97s  left unavailable unavailable/unavailable | right unavailable unavailable/unavailable | SYSTEM_ON | off | heat_cool',
     ' 45.97s  left unavailable unavailable/unavailable | right unavailable unavailable/unavailable | unavailable | unavailable | unavailable',
     ' 55.97s  left unavailable unavailable/unavailable | right unavailable unavailable/unavailable | SYSTEM_ON | off | heat_cool',
-    ' 57.03s  left unknown unknown/unknown | right unknown unknown/unknown | SYSTEM_ON | off | heat_cool',
+    ' 57.03s  left unknown unknown/unknown | right unknown (echo) unknown/unknown | SYSTEM_ON | off | heat_cool',
     ' 59.15s  left on 62/14 | right unknown (echo) unknown/unknown | SYSTEM_ON | off | heat_cool',
     ' 66.57s  left off unknown/unknown | right off unknown/unknown | SYSTEM_ON | off | heat_cool',
     ' 88.83s  left off unknown/unknown | right on unknown/unknown | SYSTEM_ON | heat_cool | heat_cool',
@@ -144,11 +145,21 @@
   list([
     '  0.00s  left unavailable unavailable/unavailable | right unavailable unavailable/unavailable | SYSTEM_ON | off | off',
     '  1.06s  left off unknown/unknown | right off unknown/unknown | SYSTEM_ON | off | off',
+    '  4.24s  left off unknown/unknown | right unknown (echo) unknown/unknown | SYSTEM_ON | off | off',
     '  6.36s  left on unknown/unknown | right unknown (echo) unknown/unknown | SYSTEM_ON | off | heat_cool',
     '  6.36s  MQTT SET RIGHT 24',
     ' 13.78s  left on 64/14 | right unknown (echo) unknown/unknown | SYSTEM_ON | off | heat_cool',
     ' 42.40s  left off unknown/unknown | right unknown (echo) unknown/unknown | SYSTEM_ON | off | heat_cool',
     ' 46.64s  left on 64/14 | right unknown (echo) unknown/unknown | SYSTEM_ON | off | heat_cool',
+  ])
+# ---
+# name: test_occupancy[cold_overlap]
+  list([
+    '  0.00s  left unavailable unavailable/unavailable | right unavailable unavailable/unavailable | SYSTEM_ON | off | off',
+    '  1.06s  left unknown (echo) unknown/unknown | right unknown (echo) unknown/unknown | SYSTEM_ON | off | off',
+    '170.66s  left on 82/20 | right on 64/14 | SYSTEM_ON | off | off',
+    '189.74s  left off unknown/unknown | right on 64/14 | SYSTEM_ON | off | off',
+    '200.34s  left off unknown/unknown | right off unknown/unknown | SYSTEM_ON | off | off',
   ])
 # ---
 # name: test_occupancy[delayed_pickup]
@@ -168,22 +179,34 @@
     '155.82s  left off unknown/unknown | right off unknown/unknown | SYSTEM_ON | heat_cool | off',
   ])
 # ---
+# name: test_occupancy[late_pickup]
+  list([
+    '  0.00s  left unavailable unavailable/unavailable | right unavailable unavailable/unavailable | SYSTEM_ON | off | off',
+    '  1.06s  left off unknown/unknown | right off unknown/unknown | SYSTEM_ON | off | off',
+    '  6.36s  left off unknown/unknown | right on 68/15 | SYSTEM_ON | heat_cool | off',
+    '  6.36s  MQTT SET LEFT 22',
+    '140.98s  left unknown (echo) unknown/unknown | right on 68/15 | SYSTEM_ON | heat_cool | off',
+    '163.24s  left unknown (echo) unknown/unknown | right on 69/15 | SYSTEM_ON | heat_cool | off',
+    '226.84s  left off unknown/unknown | right on 69/15 | SYSTEM_ON | heat_cool | off',
+    '233.20s  left off unknown/unknown | right off unknown/unknown | SYSTEM_ON | heat_cool | off',
+    '263.41s  left off unknown/unknown | right off unknown/unknown | SYSTEM_ON | off | off',
+    '263.41s  MQTT CLEAR LEFT',
+  ])
+# ---
 # name: test_occupancy[noisy_return]
   list([
     '  0.00s  left unavailable unavailable/unavailable | right unavailable unavailable/unavailable | SYSTEM_ON | off | off',
     '  1.06s  left off unknown/unknown | right off unknown/unknown | SYSTEM_ON | off | off',
+    '  5.30s  left unknown (echo) unknown/unknown | right off unknown/unknown | SYSTEM_ON | off | off',
     '  6.36s  left unknown (echo) unknown/unknown | right on unknown/unknown | SYSTEM_ON | heat_cool | off',
     '  6.36s  MQTT SET LEFT 22',
     ' 15.90s  left unknown (echo) unknown/unknown | right on 65/15 | SYSTEM_ON | heat_cool | off',
     ' 49.45s  left unavailable unavailable/unavailable | right unavailable unavailable/unavailable | SYSTEM_ON | heat_cool | off',
     ' 54.45s  left unavailable unavailable/unavailable | right unavailable unavailable/unavailable | unavailable | unavailable | unavailable',
     ' 64.45s  left unavailable unavailable/unavailable | right unavailable unavailable/unavailable | SYSTEM_ON | heat_cool | off',
-    ' 65.51s  left unknown unknown/unknown | right unavailable unavailable/unavailable | SYSTEM_ON | heat_cool | off',
-    ' 66.57s  left unknown unknown/unknown | right unknown unknown/unknown | SYSTEM_ON | heat_cool | off',
-    ' 67.63s  left on 70/15 | right unknown unknown/unknown | SYSTEM_ON | heat_cool | off',
-    ' 68.69s  left on 70/15 | right on 64/15 | SYSTEM_ON | heat_cool | off',
-    '160.91s  left on 65/14 | right on 64/15 | SYSTEM_ON | heat_cool | off',
-    '184.76s  left unknown (echo) unknown/unknown | right on 64/15 | SYSTEM_ON | heat_cool | off',
+    ' 65.51s  left unknown (echo) unknown/unknown | right unavailable unavailable/unavailable | SYSTEM_ON | heat_cool | off',
+    ' 66.57s  left unknown (echo) unknown/unknown | right unknown unknown/unknown | SYSTEM_ON | heat_cool | off',
+    ' 68.69s  left unknown (echo) unknown/unknown | right on 64/15 | SYSTEM_ON | heat_cool | off',
     '203.31s  left off unknown/unknown | right off unknown/unknown | SYSTEM_ON | heat_cool | off',
   ])
 # ---
@@ -191,6 +214,7 @@
   list([
     '  0.00s  left unavailable unavailable/unavailable | right unavailable unavailable/unavailable | SYSTEM_ON | off | off',
     '  1.06s  left off unknown/unknown | right off unknown/unknown | SYSTEM_ON | off | off',
+    '  4.24s  left off unknown/unknown | right unknown (echo) unknown/unknown | SYSTEM_ON | off | off',
     '  6.36s  left on unknown/unknown | right unknown (echo) unknown/unknown | SYSTEM_ON | off | heat_cool',
     '  6.36s  MQTT SET RIGHT 24',
     ' 13.78s  left on 60/13 | right unknown (echo) unknown/unknown | SYSTEM_ON | off | heat_cool',
@@ -202,9 +226,8 @@
     '115.17s  left unavailable unavailable/unavailable | right unavailable unavailable/unavailable | SYSTEM_ON | heat_cool | heat_cool',
     '120.17s  left unavailable unavailable/unavailable | right unavailable unavailable/unavailable | unavailable | unavailable | unavailable',
     '130.17s  left unavailable unavailable/unavailable | right unavailable unavailable/unavailable | SYSTEM_ON | heat_cool | heat_cool',
-    '131.23s  left unknown unknown/unknown | right unknown unknown/unknown | SYSTEM_ON | heat_cool | heat_cool',
-    '133.35s  left on 62/14 | right on 63/14 | SYSTEM_ON | heat_cool | heat_cool',
-    '137.59s  left on 60/13 | right on 77/18 | SYSTEM_ON | heat_cool | heat_cool',
+    '131.23s  left unknown (echo) unknown/unknown | right unknown (echo) unknown/unknown | SYSTEM_ON | heat_cool | heat_cool',
+    '145.01s  left on 60/13 | right on 77/18 | SYSTEM_ON | heat_cool | heat_cool',
     '146.07s  left off unknown/unknown | right on 76/18 | SYSTEM_ON | heat_cool | heat_cool',
     '152.43s  left off unknown/unknown | right off unknown/unknown | SYSTEM_ON | heat_cool | heat_cool',
   ])
@@ -225,10 +248,26 @@
     ' 62.54s  left off unknown/unknown | right off unknown/unknown | SYSTEM_ON | off | off',
   ])
 # ---
+# name: test_occupancy[simultaneous_pickup]
+  list([
+    '  0.00s  left unavailable unavailable/unavailable | right unavailable unavailable/unavailable | SYSTEM_ON | off | off',
+    '  1.06s  left off unknown/unknown | right off unknown/unknown | SYSTEM_ON | off | off',
+    '  3.18s  left unknown (echo) unknown/unknown | right unknown (echo) unknown/unknown | SYSTEM_ON | off | off',
+    ' 56.18s  left off unknown/unknown | right unknown (echo) unknown/unknown | SYSTEM_ON | off | off',
+    ' 57.24s  left unknown (echo) unknown/unknown | right unknown (echo) unknown/unknown | SYSTEM_ON | off | off',
+    ' 94.34s  left unknown (echo) unknown/unknown | right off unknown/unknown | SYSTEM_ON | off | off',
+    ' 97.52s  left on 64/15 | right off unknown/unknown | SYSTEM_ON | off | heat_cool',
+    ' 97.52s  MQTT SET RIGHT 24',
+    '104.94s  left off unknown/unknown | right off unknown/unknown | SYSTEM_ON | off | heat_cool',
+    '135.15s  left off unknown/unknown | right off unknown/unknown | SYSTEM_ON | off | off',
+    '135.15s  MQTT CLEAR RIGHT',
+  ])
+# ---
 # name: test_occupancy[solo_reconnect]
   list([
     '  0.00s  left unavailable unavailable/unavailable | right unavailable unavailable/unavailable | SYSTEM_ON | off | off',
     '  1.06s  left off unknown/unknown | right off unknown/unknown | SYSTEM_ON | off | off',
+    '  4.24s  left off unknown/unknown | right unknown (echo) unknown/unknown | SYSTEM_ON | off | off',
     '  6.36s  left on unknown/unknown | right unknown (echo) unknown/unknown | SYSTEM_ON | off | heat_cool',
     '  6.36s  MQTT SET RIGHT 24',
     ' 13.78s  left on 66/14 | right unknown (echo) unknown/unknown | SYSTEM_ON | off | heat_cool',
@@ -237,10 +276,22 @@
     ' 56.87s  left unavailable unavailable/unavailable | right unavailable unavailable/unavailable | SYSTEM_ON | off | heat_cool',
     ' 61.87s  left unavailable unavailable/unavailable | right unavailable unavailable/unavailable | unavailable | unavailable | unavailable',
     ' 71.87s  left unavailable unavailable/unavailable | right unavailable unavailable/unavailable | SYSTEM_ON | off | heat_cool',
-    ' 73.99s  left unknown unknown/unknown | right unknown unknown/unknown | SYSTEM_ON | off | heat_cool',
+    ' 73.99s  left unknown unknown/unknown | right unknown (echo) unknown/unknown | SYSTEM_ON | off | heat_cool',
     ' 76.11s  left on 65/15 | right unknown (echo) unknown/unknown | SYSTEM_ON | off | heat_cool',
     ' 82.47s  left on 66/unknown | right unknown (echo) unknown/unknown | SYSTEM_ON | off | heat_cool',
     ' 84.59s  left on 64/15 | right unknown (echo) unknown/unknown | SYSTEM_ON | off | heat_cool',
     ' 97.31s  left off unknown/unknown | right off unknown/unknown | SYSTEM_ON | off | heat_cool',
+  ])
+# ---
+# name: test_occupancy[stalled_arrival]
+  list([
+    '  0.00s  left unavailable unavailable/unavailable | right unavailable unavailable/unavailable | SYSTEM_ON | off | off',
+    '  1.06s  left off unknown/unknown | right off unknown/unknown | SYSTEM_ON | off | off',
+    '  4.24s  left off unknown/unknown | right unknown (echo) unknown/unknown | SYSTEM_ON | off | off',
+    ' 11.66s  left on 64/15 | right unknown (echo) unknown/unknown | SYSTEM_ON | off | heat_cool',
+    ' 11.66s  MQTT SET RIGHT 24',
+    '154.76s  left off unknown/unknown | right off unknown/unknown | SYSTEM_ON | off | heat_cool',
+    '184.97s  left off unknown/unknown | right off unknown/unknown | SYSTEM_ON | off | off',
+    '184.97s  MQTT CLEAR RIGHT',
   ])
 # ---

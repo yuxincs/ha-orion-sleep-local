@@ -76,6 +76,14 @@ async def arrive(report, side="left"):
     await report(*codes, after=3)
 
 
+async def both_arrive(report):
+    """Two distinct arrivals from a known empty baseline."""
+    await report(after=0)
+    await report(after=0)
+    await report(0, 0)
+    await report(0, 0, after=3)
+
+
 def idle(hub):
     hub.raw["system_state"] = "SYSTEM_OFF"
     for side in ("left", "right"):
@@ -206,10 +214,7 @@ async def test_remap_cancels_old_countdown_without_faking_arrival(hass, hub, rep
 async def test_simultaneous_arrivals_share_one_start_but_separate_shutoffs(hub, report):
     idle(hub)
     await enable(hub, delay=5)
-    await report()
-    await report()
-    await report(0, 0)
-    await report(0, 0, after=3)
+    await both_arrive(report)
     assert hub.commands == ["SET LEFT 22", "SYSTEM ON", "SET RIGHT 24"]
     await report()
     await report(0, 5, after=4)
@@ -228,15 +233,14 @@ async def test_uncertain_pad_cancels_only_its_own_timer(
 ):
     hub.raw["tec"]["right"]["control_enabled"] = True
     await enable(hub, delay=20)
-    await report(0, 0)
-    await report(0, 0, after=3)
+    await both_arrive(report)
     await report()
     if unknown == "code":
         await report(5, 1, after=10)
         await report(after=10)
     else:
         # Only sensor 1 advances, while sensor 2 stays frozen.
-        for tick in (4, 5):
+        for tick in (6, 7):
             freezer.tick(timedelta(seconds=10))
             hub.raw["sensors"]["sensor1"] = sensor(tick, 5)
             hub.push()
@@ -447,8 +451,7 @@ async def test_each_departure_starts_a_separate_default_timer(
 ):
     await enable(hub)
     hub.raw["tec"]["right"]["control_enabled"] = True
-    await report(0, 0)
-    await report(0, 0, after=3)
+    await both_arrive(report)
     for _ in range(4):
         await report(5, 0, after=10)
     assert hub.commands == ["CLEAR RIGHT"]
@@ -667,6 +670,8 @@ async def test_active_schedule_does_not_block_neighbors_arrival_or_departure(
 async def test_first_wake_releases_only_its_own_departure(hub, report, curves, hold):
     """A pending countdown resumes at Wake-up while the other person sleeps."""
     hub.raw["tec"]["right"].update(control_enabled=True, setpoint=22)
+    await report(after=0)
+    await report(after=0)
     await report(0, 0, after=0)
     await enable(hub, delay=5)
     await start(

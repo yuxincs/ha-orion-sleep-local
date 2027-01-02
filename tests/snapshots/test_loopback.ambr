@@ -2,9 +2,10 @@
 # name: test_solo_reconnect_over_mqtt
   list([
     'left off | right off',
+    'left off | right unknown (echo)',
     'left on | right unknown (echo)',
     'left unavailable | right unavailable',
-    'left unknown | right unknown',
+    'left unknown | right unknown (echo)',
     'left on | right unknown (echo)',
     'left off | right off',
   ])

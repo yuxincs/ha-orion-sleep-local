@@ -8,6 +8,10 @@ These fixtures use invented identifiers, readings and timelines. The report cade
 | --- | --- |
 | [Solo reconnect](occupancy/solo_reconnect.json) | The second pad picks up one sleeper. After 30 seconds of silence, new readings confirm the overlap again. |
 | [Brief clear](occupancy/brief_clear.json) | One pad briefly reports clear during overlap. Its return keeps the same side running and never starts the other side. |
+| [Simultaneous pickup](occupancy/simultaneous_pickup.json) | Both pads detect together. A momentary clear cannot decide the side. Only a sustained single signal can start its zone. |
+| [Cold overlap](occupancy/cold_overlap.json) | Home Assistant starts with both pads active. Noisy readings settle, then separate. Neither zone starts without a fresh arrival. |
+| [Late pickup](occupancy/late_pickup.json) | After two minutes with one sleeper, the other pad reports movement, then matching rates. It must never start the empty side. |
+| [Stalled arrival](occupancy/stalled_arrival.json) | The leading clock stalls briefly. The other pad takes over 90 seconds to produce rates, then settles. Only the leading pad can start a zone. |
 | [Delayed pickup](occupancy/delayed_pickup.json) | The other pad responds about 16 seconds later. A brief second signal also appears much later during movement. |
 | [Noisy return](occupancy/noisy_return.json) | The pads initially disagree after a gap, then track together again. The first pad to reconnect can be the one picking up an echo. |
 | [Second sleeper](occupancy/second_sleeper.json) | Signals diverge without either pad first clearing. Both sleepers remain detectable after a gap. The schedule replay also checks that Daytime waits for the last departure. |

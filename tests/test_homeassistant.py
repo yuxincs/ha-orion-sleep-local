@@ -360,16 +360,19 @@ async def test_overlap_recovery_requires_fresh_reports(
     assert bed.presence == "unknown"
     for tick in range(47, 54):
         await report(tick)
-    assert bed.presence == "occupied"
-    assert hub.state("binary_sensor", "left_occupancy").state == "on"
+    first = hub.state("binary_sensor", "left_occupancy")
     other = hub.state("binary_sensor", "right_occupancy")
     if interruption == "reboot":
-        assert other.state == "on"
-        assert "possible_echo" not in other.attributes
+        assert bed.presence == "unknown"
+        assert first.state == "unknown"
+        assert first.attributes["possible_echo"]
+        assert hub.state("sensor", "left_heart").state == "unknown"
     else:
-        assert other.state == "unknown"
-        assert other.attributes["possible_echo"]
-        assert hub.state("sensor", "right_heart").state == "unknown"
+        assert bed.presence == "occupied"
+        assert first.state == "on"
+    assert other.state == "unknown"
+    assert other.attributes["possible_echo"]
+    assert hub.state("sensor", "right_heart").state == "unknown"
     assert hub.commands == ["SET RIGHT 24"]  # Only the original, confirmed arrival.
 
 

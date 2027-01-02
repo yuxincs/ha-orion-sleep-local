@@ -70,11 +70,15 @@ async def test_occupancy(path, paired_hub, mqtt_mock, replay_clock, snapshot):
     history = await replay(paired_hub, replay_clock, path)
     expected = {
         "brief_clear": ["SET RIGHT 24"],
+        "cold_overlap": [],
         "delayed_pickup": ["SET LEFT 22"],
+        "late_pickup": ["SET LEFT 22", "CLEAR LEFT"],
         "noisy_return": ["SET LEFT 22"],
         "second_sleeper": ["SET RIGHT 24", "SET LEFT 22"],
         "sensor_liveness": [],
+        "simultaneous_pickup": ["SET RIGHT 24", "CLEAR RIGHT"],
         "solo_reconnect": ["SET RIGHT 24"],
+        "stalled_arrival": ["SET RIGHT 24", "CLEAR RIGHT"],
     }
     assert paired_hub.commands == expected[path.stem]
     assert mqtt_mock.async_publish.call_count == len(paired_hub.commands)

@@ -144,17 +144,24 @@ def test_exact_echo_is_suppressed_until_signals_diverge() -> None:
     feed(bed, 9, sample(9, breathing=16), sample(9))
     assert bed.readings["left"] == Reading(possible_echo=True)
     feed(bed, 12, sample(12, breathing=16), sample(12))
-    assert bed.readings["left"] == Reading(True, 63, 16)
+    # A small change in breathing rate is still consistent with one sleeper.
+    assert bed.readings["left"] == Reading(possible_echo=True)
+    for t in range(13, 80):
+        feed(bed, t, sample(t, breathing=21), sample(t))
+    assert bed.readings["left"] == Reading(True, 63, 21)
 
 
 def test_no_arbitrary_tie_breaker_for_simultaneous_detection() -> None:
     bed = SleepSensors()
-    for t in range(6):
+    for t in range(220):
         feed(bed, t, sample(t), sample(t))
-    assert bed.readings == {
-        "left": Reading(True, 63, 14),
-        "right": Reading(True, 63, 14),
-    }
+        if t:
+            assert (
+                bed.readings["left"]
+                == bed.readings["right"]
+                == Reading(possible_echo=True)
+            )
+            assert bed.presence(t) == "unknown"
 
 
 def empty_bed() -> SleepSensors:
@@ -188,15 +195,15 @@ def test_one_arrival_triggers_both_pads_before_rates_are_ready(first, second) ->
     assert bed.readings == {"left": Reading(False), "right": Reading(False)}
 
 
-def test_distinct_signals_or_an_arrival_tie_allow_both_sleepers() -> None:
-    for lag, heart in ((0, 63), (1, 82)):
+def test_distinct_signals_allow_both_sleepers_even_on_a_tie() -> None:
+    for lag in (0, 1):
         bed = empty_bed()
         for t in range(2, 7):
-            other = sample(t, 5) if t < 2 + lag else sample(t, heart=heart)
+            other = sample(t, 5) if t < 2 + lag else sample(t, heart=82)
             feed(bed, t, sample(t), other)
         assert bed.readings == {
             "left": Reading(True, 63, 14),
-            "right": Reading(True, heart, 14),
+            "right": Reading(True, 82, 14),
         }
 
 
@@ -224,11 +231,45 @@ def test_brief_clear_during_overlap_preserves_order_until_independent_confirmati
     )
 
 
-def test_late_arrival_is_independent_even_if_rates_coincide() -> None:
+@pytest.mark.parametrize("startup", [False, True])
+def test_late_pickup_after_two_minutes_still_checks_for_overlap(startup) -> None:
+    bed = SleepSensors() if startup else empty_bed()
+    for t in range(2, 340):
+        feed(bed, t, sample(t), sample(t, 5) if t < 130 else sample(t, heart=65))
+        if t >= 130:
+            assert bed.readings["left"] == Reading(True, 63, 14)
+            assert bed.readings["right"] == Reading(possible_echo=True)
+    feed(bed, 340, sample(340), sample(340, 5))
+    for t in range(341, 345):
+        feed(bed, t, sample(t), sample(t, heart=80))
+    assert bed.readings["right"] == Reading(True, 80, 14)
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_first_transition_on_repeated_clock_keeps_arrival_order(reverse) -> None:
     bed = empty_bed()
-    for t in range(2, 135):
-        feed(bed, t, sample(t), sample(t, 5) if t < 130 else sample(t))
-    assert bed.readings["left"] == bed.readings["right"] == Reading(True, 63, 14)
+    first, second = ("right", "left") if reverse else ("left", "right")
+    for t in range(2, 20):
+        primary = sample(1 if t == 2 else t)
+        other = sample(t, 5) if t == 2 else sample(t, heart=65)
+        a, b = (other, primary) if reverse else (primary, other)
+        feed(bed, t, a, b)
+        if t >= 5:
+            assert bed.readings[first] == Reading(True, 63, 14)
+            assert bed.readings[second] == Reading(possible_echo=True)
+
+
+def test_one_different_pair_with_a_frozen_clock_cannot_trigger_both() -> None:
+    bed = empty_bed()
+    for t in range(2, 11):
+        feed(bed, t, sample(2), sample(t, heart=82))
+        assert not bed.readings["left"].occupied
+        assert not bed.readings["right"].occupied
+    for t in range(11, 40):
+        feed(bed, t, sample(t), sample(t, heart=65))
+        assert (
+            bed.readings["left"] == bed.readings["right"] == Reading(possible_echo=True)
+        )
 
 
 @pytest.mark.parametrize("lag", [4, 15, 120])
@@ -271,10 +312,10 @@ def test_late_pulse_while_rates_settle_does_not_add_a_sleeper() -> None:
         assert bed.presence(t) == "occupied"
     feed(bed, 145, sample(145), sample(145, 5))
     assert bed.readings["right"] == Reading(False)
-    # A later, sustained arrival is independent even with no rates at all.
+    # Elapsed time alone does not prove that another person arrived.
     for t in range(146, 165):
         feed(bed, t, sample(t), Sample(t.to_bytes(4), 0, None, None))
-    assert bed.readings["right"] == Reading(True)
+    assert bed.readings["right"] == Reading(possible_echo=True)
 
 
 def test_reassessing_agreement_cannot_hide_established_independent_sleepers() -> None:
@@ -303,8 +344,21 @@ def test_gap_requires_new_evidence_before_reusing_overlap(gap, different) -> Non
     assert bed.readings == {"left": None, "right": None}
     for t in range(start + 1, start + 8):
         feed(bed, t, sample(t, heart=heart), sample(t))
+    if gap > 60:
+        assert (
+            bed.readings["left"] == bed.readings["right"] == Reading(possible_echo=True)
+        )
+        for t in range(start + 8, start + 68):
+            feed(bed, t, sample(t, heart=heart), sample(t))
+        if not different:
+            assert (
+                bed.readings["left"]
+                == bed.readings["right"]
+                == Reading(possible_echo=True)
+            )
+            return
     assert bed.readings["right"] == Reading(True, 63, 14)
-    if different or gap > 60:
+    if different:
         assert bed.readings["left"] == Reading(True, heart, 14)
     else:
         assert bed.readings["left"] == Reading(possible_echo=True)
@@ -321,10 +375,37 @@ def test_resuming_with_idle_packets_and_a_noisy_minute() -> None:
         # A moderate difference at first, then sustained agreement beyond the
         # ordinary acquisition window. A known pair gets a longer comparison.
         feed(bed, t, sample(t), sample(t, heart=69 if t < 152 else 64))
-        if t == 150:
-            assert bed.readings["right"] == Reading(True, 69, 14)
+        if t >= 55:
+            assert bed.readings["right"] == Reading(possible_echo=True)
     assert bed.readings["left"] == Reading(True, 63, 14)
     assert bed.readings["right"] == Reading(possible_echo=True)
+
+
+@pytest.mark.parametrize("distinct", [False, True])
+@pytest.mark.parametrize("gap", [30, 61])
+def test_two_previous_sleepers_need_fresh_separation_after_gap(gap, distinct) -> None:
+    bed = empty_bed()
+    for t in range(2, 12):
+        feed(bed, t, sample(t), sample(t, heart=84))
+    assert all(r.occupied for r in bed.readings.values())
+    bed.disconnect()
+    for offset in range(16):
+        t = 11 + gap + offset
+        # The returning snapshot and a few noisy pairs are insufficient.
+        other = 84 if offset < 2 or (offset >= 6 and distinct) else 65
+        feed(bed, t, sample(t), sample(t, heart=other))
+        if 1 <= offset <= 8:
+            assert (
+                bed.readings["left"]
+                == bed.readings["right"]
+                == Reading(possible_echo=True)
+            )
+    if gap < 60 and distinct:
+        assert all(r.occupied for r in bed.readings.values())
+    else:
+        assert (
+            bed.readings["left"] == bed.readings["right"] == Reading(possible_echo=True)
+        )
 
 
 @pytest.mark.parametrize("code", [5, 1])
@@ -335,7 +416,7 @@ def test_a_clear_or_invalid_report_on_recovery_forgets_the_previous_order(code) 
     feed(bed, 50, sample(50, code), sample(50, code))
     for t in range(51, 59):
         feed(bed, t, sample(t), sample(t))
-    assert bed.readings["left"] == bed.readings["right"] == Reading(True, 63, 14)
+    assert bed.readings["left"] == bed.readings["right"] == Reading(possible_echo=True)
 
 
 @pytest.mark.parametrize("startup", [False, True])
@@ -347,7 +428,7 @@ def test_coincident_arrivals_with_different_tick_cadences_are_not_ordered(
         # Both pads detect together, but the right clock repeats at the
         # confirmation boundary. A later confirmation isn't a later arrival.
         feed(bed, t, sample(t), sample(4 if t == 5 else t))
-    assert bed.readings["left"] == bed.readings["right"] == Reading(True, 63, 14)
+    assert bed.readings["left"] == bed.readings["right"] == Reading(possible_echo=True)
 
 
 def test_first_borderline_pair_does_not_rule_out_sensor_overlap() -> None:
@@ -367,12 +448,16 @@ def test_occasional_coincidences_cannot_hide_a_genuine_second_sleeper() -> None:
     assert bed.readings["right"] == Reading(True, 84, 14)
 
 
-def test_no_rates_cannot_hold_a_second_detection_indefinitely() -> None:
+def test_missing_rates_do_not_confirm_a_second_sleeper_without_evidence() -> None:
     bed = empty_bed()
-    for t in range(2, 22):
-        raw = Sample(bytes([t]), 0, None, None)
+    for t in range(2, 212):
+        raw = Sample(t.to_bytes(4), 0, None, None)
         feed(bed, t, raw, sample(t, 5) if t == 2 else raw)
-    assert bed.readings["right"] == Reading(True)
+    assert bed.readings["left"] == Reading(True)
+    assert bed.readings["right"] == Reading(possible_echo=True)
+    for t in range(212, 242):
+        feed(bed, t, sample(t), sample(t, heart=82))
+    assert bed.readings["right"] == Reading(True, 82, 14)
 
 
 @pytest.mark.parametrize(("heart", "breathing"), [(78, 15), (64, 21)])
