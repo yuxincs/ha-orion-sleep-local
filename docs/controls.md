@@ -36,7 +36,7 @@ Orion [names temperature zones from the sleeper’s perspective](https://github.
 
 **Wrong pillow occupied?** Check with one side occupied and the other empty. Wait for any **Signal overlap** to clear. If Home Assistant shows the correct side, refresh the dashboard. Older cards can keep their saved YAML. The card ignores the old pillow setting.
 
-If Home Assistant itself shows the wrong side, change **Swap sleep sensors** under **Settings → Devices & services → Orion Sleep Local → Configure**. This changes sleep readings for every dashboard and automation using that bed. Power, temperatures, names and schedules stay in place.
+If Home Assistant itself shows the wrong side, change **Swap sleep sensors** under **Settings → Devices & services → Orion Sleep Local → Configure**. The new mapping applies to **Follow occupancy** and every dashboard and automation using that bed. Temperature controls, names and schedules stay in place.
 
 ### Card YAML
 
@@ -55,7 +55,7 @@ The card picker adds a `card_id` automatically. Keep it when editing a card. Car
 
 ## Follow occupancy
 
-**Follow occupancy** is on by default for new beds. Updates preserve the switch’s previous state, including off for older beds where you never changed it.
+**One switch, two independent sides.** Each pillow controls the temperature zone beneath it on the card. For example, **Left occupancy** starts and stops Orion’s **Right** climate zone on the [left half of the bed](#left-and-right). New beds have **Follow occupancy** on by default. Updates preserve your switch setting.
 
 Use **Bed settings** (the gear on the card) or **Controls** on the device page. Both show the same switch. It works with the dashboard closed and remembers your choice across restarts. Toggling it leaves the bed’s current power state alone.
 
@@ -63,14 +63,16 @@ Use **Bed settings** (the gear on the card) or **Controls** on the device page. 
 
 To control it from a Home Assistant automation, target the bed’s **Follow occupancy** entity with `switch.turn_on`, `switch.turn_off` or `switch.toggle`.
 
-- **First arrival** starts both sides after about three seconds of confirmed occupancy. Each side uses its saved temperature if you adjusted it while off. Otherwise it uses the target reported by the hub. If either side is already on, the integration leaves both sides as they are.
-- **Last departure** starts a **30-second** countdown. Both sides turn off together if both sensors stay clear. A return on either side or switching off **Follow occupancy** cancels the countdown.
+- **Getting in** starts your side once its sensor confirms occupancy, usually after about three seconds. It uses the temperature you saved while that side was off, or the hub’s reported target. A side that’s already running stays as it is.
+- **Getting out** starts a **30-second** countdown for your side, even if someone is still on the other side. Getting back in cancels your countdown. The other person can come and go without interrupting it.
 
-To change the delay, open **Settings → Devices & services → Orion Sleep Local → Configure** and set **Shutoff delay** in seconds.
+Both sides use the same delay. To change it, open **Settings → Devices & services → Orion Sleep Local → Configure** and set **Shutoff delay** in seconds. Switching off **Follow occupancy** cancels both countdowns.
 
-**Schedules take priority.** A scheduled side starts at Bedtime even if the bed is empty. The whole-bed countdown waits until the last active night reaches Wake-up. Each scheduled side can turn off independently at Daytime without waiting for that countdown. If the bed is empty when Wake-up arrives, that side turns off immediately.
+**Schedules take priority on their own side.** Bedtime starts your side even if it’s empty. If you leave during the night, your countdown waits until your Wake-up. [Daytime](temperature-curve.md#daytime) can turn your side off immediately when the whole bed empties after Wake-up or the deadline arrives. If your countdown finishes first, your side turns off and saves its Daytime temperature while the other side keeps running.
 
-Changing power or adjusting a running side cancels the **Follow occupancy** countdown. Adjusting an off side leaves the countdown alone. Temperature changes leave a scheduled **Daytime** shutoff in place. Turning the bed off manually keeps it off while someone remains in bed, subject to the next [scheduled bedtime](temperature-curve.md#how-timing-works). Occupancy controls require a new occupancy change after setup or a disconnect. Unknown or unavailable readings never count as an empty bed. If the pillows show unreliable readings, turn off **Follow occupancy** while you check the sensors.
+**Manual changes** to power or a running side’s temperature cancel that side’s countdown. Temperature changes leave a scheduled **Daytime** shutoff in place. Turning your side off keeps it off while you stay in bed, subject to the next [scheduled bedtime](temperature-curve.md#how-timing-works).
+
+After setup or a disconnect, each side needs a fresh occupancy change. An unknown or unavailable reading never counts as an empty side. If the pillows show unreliable readings, turn off **Follow occupancy** while you check the sensors.
 
 ## Climate controls and actions
 
@@ -103,7 +105,7 @@ The **Schedule** switch below the tabs controls just that side. You can also use
 - **×** beside the duration restores the scheduled temperature immediately. If that side is off, Home Assistant saves the target without starting it.
 - **Turning off the side** manually during the night skips the remaining changes until the next Bedtime, even if you turn it back on. To rejoin it earlier, open the schedule and tap **Resume**.
 
-**Daytime** turns off that side when both pads are empty after **Wake-up** or at the deadline, whichever comes first. It works even with **Follow occupancy** disabled. After the bed confirms shutoff, Home Assistant saves the Daytime temperature for the next start, or the held temperature if you chose **Until I cancel**. [See an example](temperature-curve.md#daytime).
+**Daytime** turns off that side when both pads are empty after **Wake-up** or at the deadline, whichever comes first. With **Follow occupancy** on, that side’s countdown can finish Daytime earlier. After the bed confirms shutoff, Home Assistant saves the Daytime temperature for the next start, or the held temperature if you chose **Until I cancel**. [See an example](temperature-curve.md#daytime).
 
 **After a restart** — Wait for a fresh bed report. A running side continues at its next scheduled change. An off side can receive a new saved target, but only Bedtime can start it on schedule. Both hold settings and manual shutoffs survive a restart. [See what happens to Daytime and paused schedules](temperature-curve.md#after-a-restart).
 
@@ -130,7 +132,7 @@ For a manual installation, confirm that `/config/custom_components/orion_sleep_l
 
 ## Troubleshooting and privacy
 
-- **Unavailable entities** — A broker disconnect or 20 seconds without a valid report marks live readings and controls unavailable. Saved schedules remain editable. **Reconnecting…** means an enabled schedule is waiting for a fresh report. If the button returns to **Schedule**, open it to check whether you need to tap **Resume**. A frozen sleep sensor makes that side’s occupancy and vitals unavailable and cancels automatic shutoff.
+- **Unavailable entities** — A broker disconnect or 20 seconds without a valid report marks live readings and controls unavailable. Saved schedules remain editable. **Reconnecting…** means an enabled schedule is waiting for a fresh report. If the button returns to **Schedule**, open it to check whether you need to tap **Resume**. A frozen sleep sensor makes that side’s occupancy and vitals unavailable and cancels its **Follow occupancy** countdown.
 - **Both pillows light up for one person** — One sleeper can trigger both pads, sometimes seconds apart. The [occupancy filter](protocol.md#one-sleeper-two-signals) compares the readings as they settle. A second pad that starts without rates can take about 18 seconds to confirm. If you see **Signal overlap** in **Bed details**, Home Assistant marks that pad `unknown` with `possible_echo: true` and hides its rates. The bed still counts as occupied while the other pad is confirmed. If both pads activate together without a known order, both may stay on. Check orientation only when a single pad is active. Automations should check explicitly for `on` or `off`. Sleep readings are unsuitable for medical decisions.
 - **Privacy** — Home Assistant may record the history of enabled sensors. Disable unwanted entities or [exclude them from Recorder](https://www.home-assistant.io/integrations/recorder/#configure-filter). Integration diagnostics omit credentials, network addresses, serials, occupancy, and vital signs. Avoid sharing raw MQTT output.
 - **Wi-Fi signal** — Enable this diagnostic entity under the device’s entity settings if needed. Firmware appears on the device page.

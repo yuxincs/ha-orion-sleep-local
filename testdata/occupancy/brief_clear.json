@@ -1,0 +1,8 @@
+[
+  {"ticks": 3,  "sensor1": [0, 0, 5],   "sensor2": [0, 0, 5]},
+  {"ticks": 1,  "sensor1": [0, 0, 0],   "sensor2": [0, 0, 5]},
+  {"ticks": 9,  "sensor1": [0, 0, 0],   "sensor2": [255, 255, 0]},
+  {"ticks": 27, "sensor1": [64, 14, 0], "sensor2": [65, 15, 0]},
+  {"ticks": 1,  "sensor1": [0, 0, 5],   "sensor2": [65, 15, 0]},
+  {"ticks": 50, "sensor1": [64, 14, 0], "sensor2": [65, 15, 0]}
+]

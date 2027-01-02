@@ -49,7 +49,7 @@
       "no_status": "No fresh Orion reports arrived. Check the bed’s DNS, the serial number and read access to orion/+/out."
     },
     "create_entry": {
-      "default": "**Follow occupancy** is on. Both sides start when someone gets in and turn off after the bed stays empty for 30 seconds. You can turn this off under **Controls** on the bed’s device page."
+      "default": "**Follow occupancy** is on. Your side turns on when you get in and turns off 30 seconds after you get out. The other side works independently. You can turn this off under **Controls** on the bed’s device page."
     },
     "abort": {
       "already_configured": "This bed is already configured.",
@@ -66,8 +66,8 @@
           "auto_off_delay": "Shutoff delay"
         },
         "data_description": {
-          "swap_sleep_sensors": "Switch left and right occupancy, heart rate and breathing rate. Temperature controls and schedules stay in place.",
-          "auto_off_delay": "With Follow occupancy on, both sides turn off after the bed stays empty for this long. Active schedules delay the countdown until Wake-up."
+          "swap_sleep_sensors": "Swap left and right occupancy, heart rate and breathing rate. Follow occupancy uses the new sides. Temperature controls and schedules stay in place.",
+          "auto_off_delay": "With Follow occupancy on, each side turns off after it stays empty for this long. An active schedule delays that side’s countdown until Wake-up."
         }
       }
     },

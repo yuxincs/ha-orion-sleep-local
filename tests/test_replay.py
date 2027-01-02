@@ -65,14 +65,24 @@ async def replay(hub: Hub, freezer, path):
     "path", sorted((TESTDATA / "occupancy").glob("*.json")), ids=lambda path: path.stem
 )
 async def test_occupancy(path, paired_hub, mqtt_mock, replay_clock, snapshot):
-    """With one zone already running, sensor noise must never change power."""
+    """Only confirmed sleepers can start their corresponding idle zones."""
+    paired_hub.raw["tec"]["left"]["control_enabled"] = False
     history = await replay(paired_hub, replay_clock, path)
-    mqtt_mock.async_publish.assert_not_called()
+    expected = {
+        "brief_clear": ["SET RIGHT 24"],
+        "delayed_pickup": ["SET LEFT 22"],
+        "noisy_return": ["SET LEFT 22"],
+        "second_sleeper": ["SET RIGHT 24", "SET LEFT 22"],
+        "sensor_liveness": [],
+        "solo_reconnect": ["SET RIGHT 24"],
+    }
+    assert paired_hub.commands == expected[path.stem]
+    assert mqtt_mock.async_publish.call_count == len(paired_hub.commands)
     assert history == snapshot
 
 
 async def test_follow_occupancy(paired_hub, mqtt_mock, replay_clock, snapshot):
-    """First arrival starts both zones. Only a sustained final departure stops them."""
+    """A sleeper on the opposite side starts that zone without canceling shutoff."""
     bed = paired_hub
     bed.raw["system_state"] = "SYSTEM_OFF"
     bed.raw["tec"]["left"]["control_enabled"] = False
@@ -82,7 +92,13 @@ async def test_follow_occupancy(paired_hub, mqtt_mock, replay_clock, snapshot):
     mqtt_mock.async_publish.assert_not_called()
 
     history = await replay(bed, replay_clock, TESTDATA / "power_cycle.json")
-    assert bed.commands == ["SET BOTH 22 27", "SYSTEM ON", "CLEAR BOTH"]
+    assert bed.commands == [
+        "SET RIGHT 27",
+        "SYSTEM ON",
+        "SET LEFT 22",
+        "CLEAR RIGHT",
+        "CLEAR LEFT",
+    ]
     for call in mqtt_mock.async_publish.call_args_list:
         assert call.args[0] == IN and call.args[2:] == (0, False)
     assert history == snapshot
@@ -114,7 +130,8 @@ async def test_daytime_waits_for_both_sleepers(
     history = await replay(
         bed, replay_clock, TESTDATA / "occupancy" / "second_sleeper.json"
     )
-    assert bed.commands == ["SET LEFT 23", "SET LEFT 25", "CLEAR LEFT"]
+    assert bed.commands == ["SET RIGHT 24", "SET LEFT 23", "SET LEFT 25", "CLEAR LEFT"]
+    assert bed.state("climate", "right").state == "heat_cool"
     assert history == snapshot(name="timeline")
     assert bed.state("sensor", "left_curve_phase") == snapshot(name="daytime")
     assert bed.state("climate", "left") == snapshot(name="next-start")

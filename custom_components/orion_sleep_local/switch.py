@@ -1,4 +1,4 @@
-"""Orion quiet mode, whole-bed occupancy control and temperature curves."""
+"""Orion quiet mode, occupancy control and temperature curves."""
 
 from typing import Any
 
@@ -29,7 +29,7 @@ async def async_setup_entry(
 
 
 class FollowOccupancy(OrionEntity, SwitchEntity):
-    """Control automatic starts and delayed shutoffs for the whole bed."""
+    """Enable independent automatic starts and delayed shutoffs on both sides."""
 
     _attr_device_class = SwitchDeviceClass.SWITCH
 

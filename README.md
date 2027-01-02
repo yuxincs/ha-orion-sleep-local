@@ -57,7 +57,7 @@ The card shows the bed **from the foot, facing the pillows**. Home Assistant’s
 
 ### Follow occupancy
 
-**Follow occupancy** is on by default for new beds. If both sides are off, the first person getting in starts both sides. They turn off after the bed stays empty for **30 seconds**. Schedules take priority. Each scheduled side can shut off at Daytime without waiting for this delay.
+**Follow occupancy** is on by default for new beds. Each side works independently. When you get in, only your side starts. When you get out, your side turns off after **30 seconds** even if someone is still on the other side. Getting back in cancels your countdown. Your schedule takes priority from Bedtime to Wake-up.
 
 Turn it off in **Bed settings** or on the bed’s device page. Updates preserve the existing switch state. [Change the delay or use the switch in automations](docs/controls.md#follow-occupancy).
 

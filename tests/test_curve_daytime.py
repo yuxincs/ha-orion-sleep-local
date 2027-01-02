@@ -214,7 +214,7 @@ async def test_daytime_stops_once_and_saves_temperature_for_next_arrival(
     assert hub.state("climate", "left").state == "off"
     assert hub.state("climate", "left").attributes["temperature"] == 26
     await arrive(report)
-    assert hub.commands[3:] == [DAYTIME, "SET BOTH 26 24"]
+    assert hub.commands[3:] == [DAYTIME, "SET LEFT 26"]
 
 
 async def test_independent_wake_times_protect_the_later_side(hub, curves, report):

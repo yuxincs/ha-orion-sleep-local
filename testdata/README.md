@@ -7,15 +7,16 @@ These fixtures use invented identifiers, readings and timelines. The report cade
 | Scenario | Behavior to check |
 | --- | --- |
 | [Solo reconnect](occupancy/solo_reconnect.json) | The second pad picks up one sleeper. After 30 seconds of silence, new readings confirm the overlap again. |
+| [Brief clear](occupancy/brief_clear.json) | One pad briefly reports clear during overlap. Its return keeps the same side running and never starts the other side. |
 | [Delayed pickup](occupancy/delayed_pickup.json) | The other pad responds about 16 seconds later. A brief second signal also appears much later during movement. |
 | [Noisy return](occupancy/noisy_return.json) | The pads initially disagree after a gap, then track together again. The first pad to reconnect can be the one picking up an echo. |
 | [Second sleeper](occupancy/second_sleeper.json) | Signals diverge without either pad first clearing. Both sleepers remain detectable after a gap. The schedule replay also checks that Daytime waits for the last departure. |
 | [Sensor liveness](occupancy/sensor_liveness.json) | One sensor loses a rate, freezes, recovers and sends idle frames while the other keeps advancing. |
-| [Power cycle](power_cycle.json) | Follow occupancy starts with a saved target. A return cancels the pending shutoff. Only the final sustained departure stops both zones. |
+| [Power cycle](power_cycle.json) | A sleeper starts one side with a saved target. The other side starts while the first side's countdown continues. Each side turns off independently. |
 
 ## Adding a replay
 
-Add a JSON array under `occupancy/` for a scenario that begins with the left zone running and should send no commands. The [replay test](../tests/test_replay.py) discovers these files automatically.
+Add a JSON array under `occupancy/` for a scenario that begins with both zones disabled and **Follow occupancy** on. The [replay test](../tests/test_replay.py) discovers these files automatically. Add its expected commands to the test, using an empty list for a scenario with no power changes.
 
 ```json
 [

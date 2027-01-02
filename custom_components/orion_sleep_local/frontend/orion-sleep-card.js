@@ -2356,9 +2356,10 @@
       follow.setAttribute("aria-checked", mode?.state === "on");
       follow.setAttribute("aria-busy", busy);
       const delay = number(mode?.attributes?.auto_off_delay);
-      follow.title = delay
-        ? `Both sides turn on when someone gets in and turn off ${delay} ${delay === 1 ? "second" : "seconds"} after everyone leaves. Schedules take priority.`
-        : "Start both sides on arrival and turn them off when the bed stays empty.";
+      const shutoff = delay
+        ? `${delay} ${delay === 1 ? "second" : "seconds"} after you leave it`
+        : "once it stays empty";
+      follow.title = `Each side turns on when occupied and turns off ${shutoff}. Schedules take priority.`;
       follow.setAttribute("aria-description", follow.title);
       const isQuiet = !this.offline && this.value("quiet_mode") === "on";
       quiet.disabled =

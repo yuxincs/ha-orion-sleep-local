@@ -19,7 +19,7 @@ The test suite exercises commands in simulation. A separate local session on 2.6
 | --- | --- | --- |
 | `orion/<serial>/out` | Hub | JSON status report |
 | `orion/<serial>/historical/left`, `orion/<serial>/historical/right` | Hub | Per-side binary messages. The observed idle payload was `00 01 00` on both topics, QoS 0 with retain disabled. |
-| `orion/<serial>/in` | Home Assistant | One UTF-8 command, retain disabled. Initial manual requests use QoS 1. Scheduled changes and recovery attempts use QoS 0. |
+| `orion/<serial>/in` | Home Assistant | One UTF-8 command, retain disabled. Initial manual requests use QoS 1. Scheduled changes, occupancy changes and recovery attempts use QoS 0. |
 
 Discovery listens to `orion/+/out` unless a serial is given. Runtime subscriptions name one bed. A report must have `type = status`, a matching serial in the topic and body, and a recognized zone, temperature or sensor field. Short online announcements and retained messages do not establish availability.
 
@@ -88,7 +88,7 @@ In one local replay, the second pad reported occupancy about a second after the 
 
 The following thresholds are local heuristics. Heating, cooling and user-assigned names play no part in detection.
 
-1. **Arrival order.** The first sleeper still confirms after three seconds. If both pads make live, ordered transitions from clear to occupied within two minutes, the first takes priority. A simultaneous arrival or a fresh Home Assistant startup gives no evidence of order.
+1. **Arrival order.** The first sleeper still confirms after three seconds. If both pads make live, ordered transitions from clear to occupied within two minutes, the first takes priority. If that pad briefly clears and returns before the other signal confirms independently, the filter keeps the original order. A simultaneous arrival or a fresh Home Assistant startup gives no evidence of order.
 2. **Acquisition.** The later pad gets up to 15 seconds to produce usable rates. A match requires differences of at most 4 beats/min and 3 breaths/min. A clearly different first pair or three initial misses allow normal confirmation. During the first 90 seconds, the filter can correct a noisy start if at least 80% of valid pairs in the last 30 seconds match, with at least 12 pairs spanning 10 seconds.
 3. **Separation.** Continued suppression requires three matches by 90 seconds. After three minutes, at least 10% of valid pairs in the last three minutes must match. Both sides can confirm independently when at least 90% of three or more comparable pairs in the last minute differ by more than 10 beats/min or 4 breaths/min. The filter compares advancing clocks and keeps only timestamps and comparison flags for this check.
 4. **Later arrivals.** Beyond two minutes, similar rates alone cannot suppress another sleeper. A new signal that starts with neither rate gets a 15-second settling period before normal confirmation. If the first pad was already active when monitoring began, only an exact copy of both rates within the two-minute arrival window can extend that delay.
@@ -101,7 +101,7 @@ During suspected overlap, the second occupancy entity is `unknown` with `possibl
 | Operation | Command | Evidence required in a fresh report |
 | --- | --- | --- |
 | Set one side | `SET LEFT <°C>` or `SET RIGHT <°C>` | Side enabled, target matches |
-| Simultaneous scheduled or occupancy start | `SET BOTH <left °C> <right °C>` | Both enabled and both targets match together |
+| Simultaneous scheduled start | `SET BOTH <left °C> <right °C>` | Both enabled and both targets match together |
 | Start after a confirmed target | `SYSTEM ON` | Hub reports `PENDING_ON` or `SYSTEM_ON` with matching target |
 | Disable control | `CLEAR LEFT`, `CLEAR RIGHT` or `CLEAR BOTH` | Named controls disabled |
 | Quiet mode | `FAN QUIET ON` or `FAN QUIET OFF` | Quiet mode matches |
@@ -118,11 +118,11 @@ At bedtime, a schedule can start an off side when the latest report confirms nor
 
 With **Schedule** on, a manual temperature change starts a [timed hold](temperature-curve.md#temporary-changes) by default. Switching duration sends no MQTT command. Resuming restores the scheduled target. On an off side, resuming or reaching a point after the Daytime deadline only updates `next_start_temperatures_c`. **Until I cancel** skips scheduled temperatures, including custom points, and keeps the latest manual target for Bedtime.
 
-At [Daytime](temperature-curve.md#daytime), the integration sends `CLEAR LEFT` or `CLEAR RIGHT` with QoS 0 as soon as both pads report empty after Wake-up or the local deadline arrives. A fresh report with that side disabled saves its Daytime temperature in `next_start_temperatures_c`, or the held temperature for **Until I cancel**. A failed or canceled shutoff leaves the live target in place. An early Daytime ends a timed hold and skips the remaining morning points.
+At [Daytime](temperature-curve.md#daytime), the integration sends `CLEAR LEFT` or `CLEAR RIGHT` with QoS 0 as soon as both pads report empty after Wake-up or the local deadline arrives. If that side’s **Follow occupancy** countdown finishes first, its shutoff also completes the pending Daytime point. A fresh report with that side disabled saves its Daytime temperature in `next_start_temperatures_c`, or the held temperature for **Until I cancel**. A failed or canceled shutoff leaves the live target in place. An early Daytime ends a timed hold and skips the remaining morning points.
 
-With [Follow occupancy](../README.md#follow-occupancy) enabled, a confirmed arrival after two clear sensors can issue `SET BOTH` using each side’s saved choice or its live `tec` setpoint, followed by `SYSTEM ON` if needed. A departure issues `CLEAR BOTH` only after both sensors have remained clear for the configured delay. The integration rechecks occupancy when the command reaches the front of the queue and before starting shared power. No extra MQTT subscriptions or polling are needed.
+With [Follow occupancy](../README.md#follow-occupancy) enabled, each pad controls the [zone under its pillow](#side-mapping). A confirmed arrival after a clear reading sends `SET RIGHT` for Home Assistant’s **Left occupancy** or `SET LEFT` for **Right occupancy** if that zone is off. The integration uses that zone’s saved temperature or live `tec` setpoint, followed by `SYSTEM ON` if needed. It rechecks occupancy at the front of the queue and before starting shared power. A departure sends `CLEAR` for the same zone only after its pad stays clear for the configured delay. No extra MQTT subscriptions or polling are needed.
 
-In one local recording, all five individual `CLEAR LEFT` or `CLEAR RIGHT` operations left the corresponding setpoint unchanged while disabled. The whole-bed sequence has been tested in simulation. A [community hardware test](https://github.com/tdickman/orion-sleep-local-mqtt-home-assistant/blob/main/docs/live-test-report.md) found that rebooting the hub could reset both targets. The integration reads the current targets from the hub and skips automatic startup if either is missing or invalid.
+In one local recording, all five individual `CLEAR LEFT` or `CLEAR RIGHT` operations left the corresponding setpoint unchanged while disabled. A [community hardware test](https://github.com/tdickman/orion-sleep-local-mqtt-home-assistant/blob/main/docs/live-test-report.md) found that rebooting the hub could reset both targets. Occupancy startup requires a valid reported target for the requested zone. If the hub is off, starting it also requires confirmation that the other zone is disabled.
 
 ### Command recovery
 

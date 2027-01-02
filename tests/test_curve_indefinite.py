@@ -219,9 +219,9 @@ async def test_occupancy_start_reuses_the_latest_off_side_indefinite_target(
     await report()
     await hub.call("climate", "left", "set_temperature", temperature=29)
     await arrive(report)
-    assert hub.commands == ["SET LEFT 27", "CLEAR LEFT", "SET BOTH 29 24"]
+    assert hub.commands == ["SET LEFT 27", "CLEAR LEFT", "SET LEFT 29"]
     await stream(report, 120)
-    assert hub.commands[-1] == "SET BOTH 29 24"
+    assert hub.commands[-1] == "SET LEFT 29"
     assert _held(curves).next_at == TOMORROW
     await curves.control("left", "resume")
     assert hub.commands[-1] == "SET LEFT 27"

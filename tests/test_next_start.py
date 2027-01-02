@@ -104,18 +104,23 @@ async def test_off_target_survives_reload_and_is_consumed_once(hass, hub, report
     assert hub.commands == ["SET RIGHT 20.56", "CLEAR RIGHT"]
 
 
-async def test_off_edit_preserves_departure_and_next_arrival_uses_both_targets(
+async def test_off_edit_preserves_neighbor_departure_and_waits_for_its_own_arrival(
     hub, report
 ):
     await enable(hub, delay=5)
     await depart(report)
     await hub.call("climate", "right", "set_temperature", temperature=27)
     await report(after=5)
-    assert hub.commands == ["CLEAR BOTH"]
+    assert hub.commands == ["CLEAR LEFT"]
     hub.raw["system_state"] = "SYSTEM_OFF"
     hub.raw["tec"]["left"]["setpoint"] = 20.5
     await arrive(report)
-    assert hub.commands[1:] == ["SET BOTH 20.5 27", "SYSTEM ON"]
+    assert hub.commands[1:] == ["SET LEFT 20.5", "SYSTEM ON"]
+    assert hub.state("climate", "right").state == "off"
+    assert hub.state("climate", "right").attributes["target_status"] == "saved"
+    await report(0, 0)
+    await report(0, 0, after=3)
+    assert hub.commands[3:] == ["SET RIGHT 27"]
     assert hub.state("climate", "right").attributes["temperature"] == 27
     assert hub.state("climate", "right").attributes["target_status"] == "reported"
 
@@ -128,15 +133,15 @@ async def test_failed_occupancy_start_is_visible_without_a_dashboard_request(
     hub.auto_respond = False
     with patch("custom_components.orion_sleep_local.coordinator.COMMAND_TIMEOUT", 0):
         await arrive(report)
-    assert hub.commands == ["SET BOTH 25 24"]
-    for side in ("left", "right"):
-        state = hub.state("climate", side)
-        assert state.state == "off"
-        assert state.attributes["target_status"] == "failed"
+    assert hub.commands == ["SET LEFT 25"]
+    assert hub.state("climate", "left").state == "off"
+    assert hub.state("climate", "left").attributes["target_status"] == "failed"
+    assert hub.state("climate", "right").state == "off"
+    assert hub.state("climate", "right").attributes["target_status"] == "reported"
     assert hub.state("climate", "left").attributes["temperature"] == 25
     await hub.call("climate", "left", "set_temperature", temperature=26)
     assert hub.state("climate", "left").attributes["target_status"] == "saved"
-    assert hub.commands == ["SET BOTH 25 24"]
+    assert hub.commands == ["SET LEFT 25"]
 
 
 async def test_bedtime_overrides_only_the_starting_side(hub, idle, advance):

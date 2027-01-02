@@ -39,13 +39,16 @@ A new schedule starts at the temperature shown on the card, or 72 °F or 22 °C 
 
 ## Daytime
 
-Choose the latest shutoff time after **Wake-up** and before the next **Bedtime**. The default is 9 AM. Each side follows its own schedule, even when **Follow occupancy** is off. Both pads must give fresh, clear readings for an early shutoff.
+Choose the latest shutoff time after **Wake-up** and before the next **Bedtime**. The default is 9 AM. Daytime runs as soon as both pads report empty after Wake-up or the deadline arrives, even with **Follow occupancy** off.
+
+With [**Follow occupancy**](controls.md#follow-occupancy) on, your countdown can finish Daytime sooner and save your Daytime temperature while the other side keeps running.
 
 | In the example above | When this side turns off |
 | --- | --- |
 | The bed is already empty at Wake-up | 7:30 AM, skipping the Wake-up and Snooze temperatures |
+| You get up first at 7:40 AM with **Follow occupancy** on | 30 seconds later by default, even if the other person stays in bed |
 | The last person gets up at 7:40 AM | 7:40 AM, skipping Snooze |
-| Someone stays in bed or the sensors are unavailable | 9 AM, provided the hub is online and the side is still running |
+| You stay in bed or the sensors are unavailable | 9 AM, provided the hub is online and the side is still running |
 
 The dashed line leads to the **Daytime** temperature. Home Assistant waits for the bed to confirm shutoff, then saves 72 °F for the next manual or occupancy start. There’s no ramp or temperature command at shutoff. You can change the saved value while that side is off.
 
@@ -102,7 +105,7 @@ Bedtime is the only schedule point that can start an off side. Bedtime uses the 
 
 If the connection drops during a change, the integration checks the first fresh report and retries only missing steps. For example, if the bedtime target was accepted but shared power is still off, it rechecks the schedule and safety readings before starting the hub. Turning off **Schedule** or manually switching off that side cancels a delayed start.
 
-The [Follow occupancy switch](../README.md#follow-occupancy) applies to the whole bed. Bedtime starts each scheduled side regardless of occupancy. The whole-bed shutoff countdown waits until the last active night reaches Wake-up. Daytime turns off each scheduled side separately, without the delay. If the bed is empty and one side wakes at 7 AM and the other at 8 AM, each turns off at its own wake time.
+The [Follow occupancy switch](../README.md#follow-occupancy) gives each side its own countdown. Bedtime starts a scheduled side even if it’s empty. An active night delays only that side’s countdown until its Wake-up. If the whole bed is empty at Wake-up, Daytime turns that side off immediately. If one side wakes at 7 AM and the other at 8 AM, each can turn off at its own wake time.
 
 Near bedtime the schedule takes priority. The integration leaves 20 seconds per command for the hub to reply. It defers shutoff if bedtime is within 20 seconds and leaves startup to the schedule if there is too little time to finish it first (up to 40 seconds for two commands).
 

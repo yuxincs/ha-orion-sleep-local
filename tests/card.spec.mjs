@@ -1368,14 +1368,16 @@ test("controls power independently, opens native details and toggles quiet mode"
   ]);
 });
 
-test("one Follow occupancy switch controls the whole bed even when the hub is offline", async ({
+test("one Follow occupancy switch describes independent sides and works offline", async ({
   page,
 }) => {
   const follow = page.getByRole("switch", { name: "Follow occupancy" });
   await expect(follow).toBeHidden();
   await action(page, "Bed settings").click();
   await expect(follow).toBeChecked();
-  await expect(follow).toHaveAccessibleDescription(/30 seconds/);
+  await expect(follow).toHaveAccessibleDescription(
+    /Each side turns on when occupied and turns off 30 seconds after you leave it/,
+  );
   await page.evaluate(() => update("follow_occupancy", "off"));
   await expect(follow).not.toBeChecked();
   await page.evaluate(() =>

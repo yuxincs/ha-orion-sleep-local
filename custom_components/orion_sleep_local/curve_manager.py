@@ -1,7 +1,8 @@
 """Event-driven daily profiles. Only the bedtime boundary can start a side."""
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Any
@@ -216,7 +217,7 @@ class CurveManager:
         self._plans = {side: _Plan() for side in SIDES}
         self._views: dict[str, CurveView] = {}
         self._closed = False
-        self._starting_bedtime = False
+        self._starting_bedtime: set[str] = set()
         saved = entry.options.get(_OPTIONS, {})
         for side in SIDES:
             item = saved.get(side) if isinstance(saved, dict) else None
@@ -346,18 +347,21 @@ class CurveManager:
                 plan.invalidate()
                 self._schedule(side, plan.generation, due)
 
-    def reserves_power(self, commands: int = 1) -> bool:
-        """Leave time for each occupancy command to finish before bedtime."""
+    def reserves_power(self, side: str, commands: int = 1) -> bool:
+        """Protect the scheduled zone, including time to confirm each command."""
+        view = self._views[side]
         window = timedelta(seconds=commands * (PUBLISH_TIMEOUT + COMMAND_TIMEOUT))
-        return self._starting_bedtime or any(
-            view.attributes["active"]
+        return (
+            side in self._starting_bedtime
+            # A custom point after Wake-up keeps the curve active, but no
+            # longer reserves power against a confirmed departure.
+            or (view.attributes["active"] and not view.attributes["daytime_pending"])
             or view.attributes["status"] == "starting"
             or (
                 view.attributes["next_action"] == "on"
                 and view.next_at is not None
                 and view.next_at <= dt_util.utcnow() + window
             )
-            for view in self._views.values()
         )
 
     @callback
@@ -468,7 +472,7 @@ class CurveManager:
     def _changed(self, side: str) -> None:
         self._refresh(side)
         self._persist()
-        self.bed.occupancy_power.update_timer()
+        self.bed.occupancy_power.update_timer(side)
         self.bed.async_update_listeners()
 
     @staticmethod
@@ -712,10 +716,31 @@ class CurveManager:
         for side, plan in self._plans.items():
             if (
                 plan.daytime
+                and plan.stopping is None
                 and not plan.awaiting_report
                 and self.bed.presence == "empty"
             ):
                 self._finish_daytime(side)
+
+    @contextmanager
+    def occupancy_shutoff(self, side: str) -> Iterator[None]:
+        """A confirmed morning auto-off also saves that side's Daytime target."""
+        plan = self._plans[side]
+        daytime = plan.daytime
+        if daytime is not None:
+            # The deadline or a morning point can fall between CLEAR and its
+            # confirmation. Give this request sole ownership of the stop.
+            plan.invalidate()
+            plan.stopping = daytime
+        try:
+            yield
+        finally:
+            if daytime is not None and plan.stopping is daytime:
+                # Confirmation and edits refresh the plan. A failed CLEAR
+                # instead leaves the original schedule and its deadline intact.
+                plan.stopping = None
+                if due := self._views[side].next_at:
+                    self._schedule(side, plan.generation, due)
 
     def _finish_daytime(self, side: str) -> None:
         """Claim the point once, cancelling its other trigger before yielding."""
@@ -730,6 +755,7 @@ class CurveManager:
                 daytime = replace(daytime, target=latest.target)
         plan.daytime = None
         plan.hold_until = None
+        self.bed.occupancy_power.reset(side=side)
         self._changed(side)
         generation = plan.generation
         expires = min(daytime.phase_at + _MAX_LAG, daytime.next_at)
@@ -816,7 +842,7 @@ class CurveManager:
                 )
             return values
 
-        self._starting_bedtime = True
+        self._starting_bedtime.update(starts)
         try:
             await self.bed.start_curve_sides(targets, valid)
         except HomeAssistantError:
@@ -827,8 +853,9 @@ class CurveManager:
                     self._changed(key)
             raise
         finally:
-            self._starting_bedtime = False
-            self.bed.occupancy_power.update_timer()
+            self._starting_bedtime.difference_update(starts)
+            for key in starts:
+                self.bed.occupancy_power.update_timer(key)
 
     def _end_night(self, side: str) -> None:
         """Respect a shutoff until the next Bedtime, leaving daytime starts armed."""
@@ -982,6 +1009,8 @@ class CurveManager:
                     else plan.stopping.target,
                 )
                 plan.daytime_applied = plan.stopping.night
+                plan.daytime = None
+                plan.hold_until = None
             elif previous is None:
                 # Recompute preserved bedtimes on reconnect, before any delayed
                 # timer from the previous session can act on this report.

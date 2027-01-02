@@ -370,7 +370,7 @@ async def test_overlap_recovery_requires_fresh_reports(
         assert other.state == "unknown"
         assert other.attributes["possible_echo"]
         assert hub.state("sensor", "right_heart").state == "unknown"
-    assert not hub.commands
+    assert hub.commands == ["SET RIGHT 24"]  # Only the original, confirmed arrival.
 
 
 async def test_live_entities_and_diagnostics(hass, hub, freezer, snapshot):

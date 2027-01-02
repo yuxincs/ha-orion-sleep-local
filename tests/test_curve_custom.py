@@ -11,6 +11,7 @@ from test_curve_runtime import BEDTIME, TOMORROW
 from test_curve_runtime import advance as advance
 from test_curve_runtime import curves as curves
 from test_homeassistant import hub as hub
+from test_occupancy_power import enable
 from test_occupancy_power import report as report
 
 pytestmark = pytest.mark.freeze_time(BEDTIME)
@@ -65,6 +66,25 @@ async def test_dst_gap_keeps_shutoff_and_last_named_target(
     assert hub.entry.options["next_start_temperatures_c"] == {"left": 19}
     assert curves.view("left").attributes["phase_name"] == "Later"
     assert curves.view("left").attributes["next_action"] == "on"
+
+
+async def test_occupancy_shutoff_after_wake_skips_only_remaining_morning_points(
+    hub, curves, report
+):
+    hub.raw["tec"]["right"]["control_enabled"] = True
+    await enable(hub, delay=5)
+    await follow(curves, after_daytime=True)
+    for _ in range(24):
+        await report(0, 0, after=10)
+    assert curves.view("left").phase == "wake_up"
+    assert curves.view("left").attributes["daytime_pending"]
+    await report(0, 5)
+    await report(0, 5, after=5)
+    assert hub.commands[-1] == "CLEAR LEFT"
+    assert hub.state("climate", "right").state == "heat_cool"
+    assert hub.state("climate", "left").attributes["temperature"] == 24
+    assert curves.view("left").phase == "daytime"
+    assert curves.view("left").next_at == BEDTIME + timedelta(minutes=7)
 
 
 async def test_two_named_changes_and_confirmed_daytime(hub, curves, report):

@@ -240,9 +240,9 @@ async def test_daytime_hold_does_not_block_follow_occupancy(hub, curves, report)
     await report()
     await report()
     await hub.call("climate", "left", "set_temperature", temperature=27)
-    await report(0)
-    await report(0, after=3)
-    assert hub.commands[-1] == "SET BOTH 27 24"
+    await report(5, 0)
+    await report(5, 0, after=3)
+    assert hub.commands[-1] == "SET LEFT 27"
     assert curves.view("left").attributes["status"] == "hold"
     await stream(report, 54)
     assert hub.commands[-1] == "SET LEFT 19"

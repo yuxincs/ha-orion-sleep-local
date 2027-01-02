@@ -31,6 +31,7 @@ from .sleep import Presence, SleepSensors
 from .temperatures import Temperatures
 
 _LOGGER = logging.getLogger(__name__)
+_OPPOSITE = {"left": "right", "right": "left"}
 type OrionConfigEntry = ConfigEntry[OrionCoordinator]
 type Confirmation = Callable[[Status], bool]
 
@@ -92,20 +93,29 @@ class OrionCoordinator(DataUpdateCoordinator[Status | None]):
     def presence(self) -> Presence:
         return self._sleep.presence(self.hass.loop.time())
 
-    @property
-    def running(self) -> bool:
+    def running(self, side: str) -> bool:
         return bool(
             self.data
             and self.data.system in ("SYSTEM_ON", "PENDING_ON")
-            and any(self.data.zones[side].enabled is True for side in SIDES)
+            and self.data.zones[side].enabled is True
         )
+
+    def _sensor_for_pillow(self, pillow: str) -> str:
+        """Use the same filtered sensor for the entity, card and automation."""
+        assert self.config_entry is not None
+        if self.config_entry.options.get(CONF_SWAP_SLEEP_SENSORS) is True:
+            return _OPPOSITE[pillow]
+        return pillow
+
+    def zone_presence(self, side: str) -> Presence:
+        """Pillows face the foot of the bed. Orion zones use the sleeper's view."""
+        sensor = self._sensor_for_pillow(_OPPOSITE[side])
+        return self._sleep.side_presence(sensor, self.hass.loop.time())
 
     def _sync_readings(self) -> bool:
         """Assign complete readings after filtering in the original sensor order."""
-        assert self.config_entry is not None
-        readings = self._sleep.readings
-        if self.config_entry.options.get(CONF_SWAP_SLEEP_SENSORS, False):
-            readings = {"left": readings["right"], "right": readings["left"]}
+        raw = self._sleep.readings
+        readings = {side: raw[self._sensor_for_pillow(side)] for side in SIDES}
         if readings == self.readings:
             return False
         self.readings = readings
@@ -372,7 +382,7 @@ class OrionCoordinator(DataUpdateCoordinator[Status | None]):
                 translation_domain=DOMAIN, translation_key="invalid_target"
             ) from err
 
-        self.occupancy_power.reset()
+        self.occupancy_power.reset(side=side)
         if target is not None:
             self.curves.preparing_adjustment(side)
         replaced = self._unreported_targets
@@ -413,7 +423,7 @@ class OrionCoordinator(DataUpdateCoordinator[Status | None]):
         previous: Status | None = None,
         replaced: dict[str, str] | None = None,
         valid: Callable[[], bool] | None = None,
-        undo_if_empty: bool = False,
+        undo_if_empty: Callable[[], bool] | None = None,
     ) -> None:
         """Set and confirm all requested zones before starting the shared hub."""
 
@@ -465,10 +475,9 @@ class OrionCoordinator(DataUpdateCoordinator[Status | None]):
         if updated.system == "SYSTEM_OFF":
             # The hub can turn off or the user can cancel while SET is in flight.
             if current.system != "SYSTEM_OFF" or (valid is not None and not valid()):
-                if undo_if_empty and self.occupancy_power.can_undo_start():
-                    # SET was confirmed but shared power never started. Leaving
-                    # both controls enabled would block a later one-side bedtime.
-                    await self._send_clear(SIDES, qos=0)
+                if undo_if_empty and undo_if_empty():
+                    # Disarm only the zone enabled by this interrupted SET.
+                    await self._send_clear(tuple(values), qos=0)
                     return
                 raise HomeAssistantError(
                     translation_domain=DOMAIN, translation_key="state_changed"
@@ -480,37 +489,41 @@ class OrionCoordinator(DataUpdateCoordinator[Status | None]):
             )
 
     async def set_occupancy_power(
-        self, enabled: bool, valid: Callable[[], bool]
+        self,
+        side: str,
+        enabled: bool,
+        valid: Callable[[], bool],
+        can_undo_start: Callable[[], bool],
     ) -> None:
         """Recheck presence at the front of the queue and before shared startup."""
 
         async def apply(current: Status, previous: Status | None) -> None:
-            if not valid() or enabled == self.running:
+            if not valid() or enabled == self.running(side):
                 return
             if not enabled:
-                await self._send_clear(SIDES, qos=0)
+                with self.curves.occupancy_shutoff(side):
+                    await self._send_clear((side,), qos=0)
                 return
 
             cold = current.system == "SYSTEM_OFF"
-            if cold and self.curves.reserves_power(commands=2):
+            if cold and self.curves.reserves_power(side, commands=2):
                 return
-            self._can_start(current, SIDES, scheduled=True)
-            values = {}
-            for side in SIDES:
-                target = self.temperatures.target(current, side)
-                if target is None or current.zones[side].target is None:
-                    raise HomeAssistantError(
-                        translation_domain=DOMAIN, translation_key="hub_not_ready"
-                    )
-                values[side] = format_temperature(target)
+            self._can_start(current, (side,), scheduled=True)
+            target = self.temperatures.target(current, side)
+            if target is None or current.zones[side].target is None:
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN, translation_key="hub_not_ready"
+                )
+            values = {side: format_temperature(target)}
             pending(values)
             await self._enable_targets(
                 current,
                 values,
                 previous=previous,
                 valid=valid,
-                undo_if_empty=cold
-                and all(current.zones[key].enabled is False for key in SIDES),
+                undo_if_empty=can_undo_start
+                if cold and current.zones[side].enabled is False
+                else None,
             )
 
         with self.temperatures.request() as pending:
@@ -587,7 +600,7 @@ class OrionCoordinator(DataUpdateCoordinator[Status | None]):
                 translation_domain=DOMAIN, translation_key="invalid_target"
             )
         sides = (side,) if side else SIDES
-        self.occupancy_power.reset()
+        self.occupancy_power.reset(side=side)
         for key in sides:
             self.curves.manual(key, off=True)
 
