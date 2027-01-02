@@ -200,6 +200,30 @@ def test_distinct_signals_or_an_arrival_tie_allow_both_sleepers() -> None:
         }
 
 
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("gap", [1, 2])
+@pytest.mark.parametrize("distinct", [False, True])
+def test_brief_clear_during_overlap_preserves_order_until_independent_confirmation(
+    reverse, gap, distinct
+) -> None:
+    bed = empty_bed()
+    first, other = ("right", "left") if reverse else ("left", "right")
+    for t in range(2, 40):
+        primary = sample(t, 5 if 20 <= t < 20 + gap else 0)
+        secondary = sample(
+            t, 5 if t == 2 else 0, heart=82 if distinct and t >= 20 else 64
+        )
+        a, b = (secondary, primary) if reverse else (primary, secondary)
+        feed(bed, t, a, b)
+        if t >= 5 and not distinct:
+            assert bed.readings[other].possible_echo
+            assert bed.side_presence(other, t) == "arriving"
+    assert bed.readings[first] == Reading(True, 63, 14)
+    assert bed.readings[other] == (
+        Reading(True, 82, 14) if distinct else Reading(possible_echo=True)
+    )
+
+
 def test_late_arrival_is_independent_even_if_rates_coincide() -> None:
     bed = empty_bed()
     for t in range(2, 135):

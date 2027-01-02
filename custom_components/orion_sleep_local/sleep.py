@@ -206,25 +206,32 @@ class SleepSensors:
     def readings(self) -> dict[str, Reading | None]:
         return {side: tracker.reading for side, tracker in self._sides.items()}
 
+    def side_presence(self, side: str, now: float) -> Presence:
+        """Distinguish a live, unconfirmed return from a missing signal."""
+        tracker = self._sides[side]
+        reading = tracker.reading
+        deadline = tracker.deadline
+        if deadline is None or now >= deadline or reading is None:
+            return "unknown"
+        if reading.occupied is None:
+            # A second sleeper can emerge from overlap without another clear
+            # sample. Preserve a live arrival, never infer one on reconnect.
+            if reading.possible_echo and tracker.arrival is not None:
+                return "arriving"
+            return "unknown"
+        if reading.occupied:
+            return "occupied"
+        # The entity still says empty during the arrival debounce.
+        return "arriving" if tracker.since is not None else "empty"
+
     def presence(self, now: float) -> Presence:
         """One confirmed sleeper is enough. Absence needs two live clear pads."""
-        state: Presence = "empty"
-        for tracker in self._sides.values():
-            reading = tracker.reading
-            deadline = tracker.deadline
-            if (
-                deadline is None
-                or now >= deadline
-                or reading is None
-                or reading.occupied is None
-            ):
-                state = "unknown"
-            elif reading.occupied:
-                return "occupied"
-            elif tracker.since is not None and state == "empty":
-                # The entity still says empty during the arrival debounce.
-                state = "arriving"
-        return state
+        states = {self.side_presence(side, now) for side in SIDES}
+        if "occupied" in states:
+            return "occupied"
+        if "unknown" in states:
+            return "unknown"
+        return "arriving" if "arriving" in states else "empty"
 
     @property
     def deadline(self) -> float | None:
@@ -286,10 +293,20 @@ class SleepSensors:
         # side confirms. Require two live transitions in a known order.
         left, right = self._sides.values()
         for first, second in ((left, right), (right, left)):
+            if second.arrival != now:
+                continue
             if (
-                second.arrival == now
-                and first.arrival is not None
-                and 0 < now - first.arrival <= MAX_ECHO_ONSET
+                first.reading
+                and first.reading.possible_echo
+                and first.since is not None
+                and now - first.since < OCCUPANCY_DELAY
+            ):
+                # The original sleeper returned before the echo could confirm
+                # on its own. Don't turn that brief clear into a side change.
+                self._overlap = _Overlap(second, first, now)
+                first.withhold()
+            elif (
+                first.arrival is not None and 0 < now - first.arrival <= MAX_ECHO_ONSET
             ):
                 self._overlap = _Overlap(first, second, now)
         if self._overlap is not None:
